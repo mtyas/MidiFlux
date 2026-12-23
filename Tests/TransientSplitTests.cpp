@@ -1,5 +1,6 @@
 #include <juce_core/juce_core.h>
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "../Source/TransientSplit/Parameters/SavedState.h"
 #include "../Source/TransientSplit/DSP/TransientExtractor.h"
 #include "../Source/TransientSplit/DSP/EffectChain.h"
 #include "../Source/TransientSplit/DSP/TransientSplitEngine.h"
@@ -892,6 +893,121 @@ void testStreamControlsAndLookahead()
     std::cout << "PASSED!" << std::endl;
 }
 
+void testOutputModesListenAndCompare()
+{
+    std::cout << "Testing output routing, Listen, loudness match and difference... ";
+    TransientSplitEngine engine;
+    juce::Random random(11);
+
+    struct Result { double main, aux, mainError; };
+    // Runs noise through one effect-free slot on bus 2 and measures the outputs; mainError compares the
+    // main output with the input times expected
+    const auto run = [&](float expected, bool withAux)
+    {
+        engine.prepare(48000.0, 256);
+        for (int s = 0; s < 8; ++s)
+        {
+            engine.setSlotInputSource(s, s == 0 ? 1 : 0);
+            engine.setSlotRouting(s, s == 0 ? 2 : 0);
+            auto& chain = s < 4 ? engine.getTransientChain() : engine.getSustainChain();
+            chain.setSlotBypass(s % 4, s != 0);
+        }
+        Result r { 0.0, 0.0, 0.0 };
+        for (int block = 0; block < 1500; ++block)
+        {
+            juce::AudioBuffer<float> main(2, 256), aux(2, 256), in(2, 256);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 256; ++i)
+                    in.setSample(ch, i, random.nextFloat() * 0.2f - 0.1f);
+            main.makeCopyOf(in);
+            aux.clear();
+            engine.process(main, withAux ? &aux : nullptr);
+            if (block < 1400) continue;
+            for (int i = 0; i < 256; ++i)
+            {
+                r.main += std::abs(main.getSample(0, i));
+                r.aux += std::abs(aux.getSample(0, i));
+                r.mainError = std::max(r.mainError, (double) std::abs(main.getSample(0, i) - expected * in.getSample(0, i)));
+            }
+        }
+        return r;
+    };
+
+    engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+
+    engine.setOutputMode(2); // Auto: the slot plays on the aux output only
+    auto r = run(0.0f, true);
+    assert(r.main < 1.0e-3 && r.aux > 1.0);
+    r = run(1.0f, false); // and on the main output when the host has no other outputs
+    assert(r.mainError < 1.0e-3);
+
+    engine.setOutputMode(0); // Stereo Mix: on the main output even though aux is on
+    r = run(1.0f, true);
+    assert(r.mainError < 1.0e-3 && r.aux < 1.0e-6);
+
+    engine.setOutputMode(1); // Split Direct: Attack and Body, which add up to the input
+    r = run(1.0f, false);
+    assert(r.mainError < 1.0e-3);
+    r = run(1.0f, true);
+    assert(r.aux > 1.0 && r.main > 0.0);
+
+    engine.setOutputMode(2);
+    engine.setListen(8); // Mid of two unrelated channels is their average
+    r = run(0.0f, true);
+    assert(r.main > 1.0 && r.aux < 1.0e-6);
+    engine.setListen(0);
+
+    engine.getTransientChain().setSlotLevels(0, 0.0f, -12.0f);
+    engine.setCompare(true, false);
+    r = run(1.0f, false);
+    assert(r.mainError < 0.004); // 12 dB quieter, brought back level
+    assert(std::abs(engine.getMatchGainDb() - 12.0f) < 0.3f);
+
+    engine.getTransientChain().setSlotLevels(0, 0.0f, 0.0f);
+    engine.setCompare(false, true);
+    r = run(0.0f, false);
+    assert(r.mainError < 1.0e-3); // nothing changed, so the difference is silence
+
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testXYMotionLoop()
+{
+    std::cout << "Testing recorded XY motion... ";
+    std::vector<XYMotionPoint> points;
+    for (int i = 0; i < 60; ++i)
+        points.push_back({ i / 30.0f - 1.0f, 1.0f - i / 30.0f });
+
+    const auto restored = XYMotionLoop::fromText(XYMotionLoop::toText(points));
+    assert(restored.size() == points.size());
+    for (size_t i = 0; i < points.size(); ++i)
+        assert(std::abs(restored[i].x - points[i].x) < 1.0e-4f && std::abs(restored[i].y - points[i].y) < 1.0e-4f);
+    assert(XYMotionLoop::fromText("not base64 !!").empty() && XYMotionLoop::fromText({}).empty());
+
+    XYMotionLoop loop;
+    XYMotionPoint p { 0.3f, 0.4f };
+    assert(!loop.advance(true, 0.01, 1.0f, p) && p.x == 0.3f); // nothing recorded: the pad keeps its place
+    loop.setPoints(restored);
+    assert(loop.advance(true, 0.5, 1.0f, p) && std::abs(p.x) < 0.01f); // half way through one second
+    assert(loop.advance(true, 0.125, 2.0f, p) && std::abs(p.x - 0.5f) < 0.01f); // speed doubles the step
+    assert(loop.advance(true, 0.5, 1.0f, p) && std::abs(p.x + 0.5f) < 0.01f); // and it starts again
+    assert(!loop.advance(false, 0.01, 1.0f, p));
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testOldProjectsKeepTheirRouting()
+{
+    std::cout << "Testing that older projects keep their routing... ";
+    juce::ValueTree routing("PARAM", { { "id", "output_routing_mode" }, { "value", 0.0f } });
+    juce::ValueTree old("Parameters", {}, { routing });
+    SavedState::upgrade(old);
+    assert((float) old.getChild(0)["value"] == 2.0f);
+    old.getChild(0).setProperty("value", 0.0f, nullptr);
+    SavedState::upgrade(old); // already current: the user's own choice stays
+    assert((float) old.getChild(0)["value"] == 0.0f);
+    std::cout << "PASSED!" << std::endl;
+}
+
 int main()
 {
     std::cout << "============================================" << std::endl;
@@ -919,6 +1035,9 @@ int main()
         testAllEffectTypesStability();
         testFactoryPresetsIntegrity();
         testStreamControlsAndLookahead();
+        testOutputModesListenAndCompare();
+        testXYMotionLoop();
+        testOldProjectsKeepTheirRouting();
 
         std::cout << "============================================" << std::endl;
         std::cout << "  ALL OMNISPLIT TESTS PASSED!               " << std::endl;

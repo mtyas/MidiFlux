@@ -12,8 +12,13 @@ CrossModProcessor::CrossModProcessor()
     {
         modSlots[(size_t) i] = { apvts.getRawParameterValue(CrossModIDs::modSlotSource(i).getParamID()),
                                  apvts.getRawParameterValue(CrossModIDs::modSlotDest(i).getParamID()),
-                                 apvts.getRawParameterValue(CrossModIDs::modSlotAmount(i).getParamID()) };
+                                 apvts.getRawParameterValue(CrossModIDs::modSlotAmount(i).getParamID()),
+                                 apvts.getRawParameterValue(CrossModIDs::modSlotCurve(i).getParamID()) };
     }
+
+    for (int oscillator = 0; oscillator < 2; ++oscillator)
+        engine.setDrawnWave(oscillator, std::make_shared<const WaveTable>(WaveFrames::getDefault()));
+    apvts.state.addListener(this);
 
     midiLearnManager.attach(apvts);
     presetManager.initialize();
@@ -22,6 +27,50 @@ CrossModProcessor::CrossModProcessor()
 
 CrossModProcessor::~CrossModProcessor()
 {
+    apvts.state.removeListener(this);
+}
+
+WaveFrames CrossModProcessor::getDrawnWave(int oscillator) const
+{
+    auto wave = WaveFrames::fromText(apvts.state.getProperty(getWaveProperty(oscillator)).toString());
+    return wave.frames.empty() ? WaveFrames::getDefault() : wave;
+}
+
+void CrossModProcessor::setDrawnWave(int oscillator, const WaveFrames& wave)
+{
+    if (!wave.frames.empty())
+        apvts.state.setProperty(getWaveProperty(oscillator), wave.toText(), &undoManager);
+}
+
+void CrossModProcessor::previewDrawnWave(int oscillator, const WaveFrames& wave)
+{
+    const juce::ScopedLock lock(waveLock);
+    engine.setDrawnWave(oscillator, std::make_shared<const WaveTable>(wave));
+    loadedWaves[(size_t) oscillator] = "preview";
+}
+
+void CrossModProcessor::loadDrawnWave(int oscillator)
+{
+    const juce::ScopedLock lock(waveLock);
+    const auto text = apvts.state.getProperty(getWaveProperty(oscillator)).toString();
+    if (text == loadedWaves[(size_t) oscillator])
+        return;
+    engine.setDrawnWave(oscillator, std::make_shared<const WaveTable>(getDrawnWave(oscillator)));
+    loadedWaves[(size_t) oscillator] = text;
+}
+
+void CrossModProcessor::valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property)
+{
+    if (tree == apvts.state)
+        for (int oscillator = 0; oscillator < 2; ++oscillator)
+            if (property == getWaveProperty(oscillator))
+                loadDrawnWave(oscillator);
+}
+
+void CrossModProcessor::valueTreeRedirected(juce::ValueTree&)
+{
+    for (int oscillator = 0; oscillator < 2; ++oscillator)
+        loadDrawnWave(oscillator);
 }
 
 void CrossModProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -63,6 +112,8 @@ void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         }
     }
 
+    engine.getMpe().configure(raw.mpeOn->load() > 0.5f, raw.mpeBendRange->load(), 2.0f);
+
     // 2. Render up to each MIDI event (including the on-screen keyboard's), then apply it, so notes
     //    and controllers land on their exact sample
     const int numSamples = buffer.getNumSamples();
@@ -81,16 +132,20 @@ void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 
 void CrossModProcessor::handleMidiMessage(const juce::MidiMessage& msg)
 {
+    if (engine.getMpe().handle(msg))
+        return;
+
+    const int channel = engine.getMpe().noteChannel(msg);
     if (msg.isNoteOn())
     {
         engine.setNoteStartParameters(static_cast<VoiceMode>((int) raw.voiceMode->load()),
                                       raw.osc1Glide->load(), raw.osc2Glide->load(),
                                       raw.lfo1Retrig->load() > 0.5f, raw.lfo2Retrig->load() > 0.5f);
-        engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity());
+        engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity(), channel);
     }
     else if (msg.isNoteOff())
     {
-        engine.noteOff(msg.getNoteNumber());
+        engine.noteOff(msg.getNoteNumber(), channel);
     }
     else if (msg.isAllNotesOff() || msg.isAllSoundOff())
     {
@@ -137,8 +192,11 @@ void CrossModProcessor::renderPart(juce::AudioBuffer<float>& buffer)
         engine.setModMatrixSlot(i,
                                 static_cast<ModSource>((int) slot.source->load()),
                                 static_cast<ModDestination>((int) slot.destination->load()),
-                                slot.amount->load());
+                                slot.amount->load(),
+                                static_cast<ModCurve>((int) slot.curve->load()));
     }
+    engine.setDrawnWaveUse(raw.osc1Drawn->load() > 0.5f, raw.osc1WavePos->load(),
+                           raw.osc2Drawn->load() > 0.5f, raw.osc2WavePos->load());
 
     // 4. Read Synthesis Parameters
     auto voiceMode = static_cast<VoiceMode>((int)raw.voiceMode->load());
@@ -330,6 +388,7 @@ void CrossModProcessor::getStateInformation(juce::MemoryBlock& destData)
     if (xml != nullptr)
     {
         midiLearnManager.saveToXml(*xml);
+        xml->setAttribute("tuning", engine.getTuning().toText());
         copyXmlToBinary(*xml, destData);
     }
 }
@@ -341,6 +400,8 @@ void CrossModProcessor::setStateInformation(const void* data, int sizeInBytes)
     {
         auto state = juce::ValueTree::fromXml(*xmlState);
         removeMidiMappings(state);
+        state.removeProperty("tuning", nullptr);
+        engine.getTuning().fromText(xmlState->getStringAttribute("tuning"));
         apvts.replaceState(state);
         midiLearnManager.loadFromXml(*xmlState);
     }

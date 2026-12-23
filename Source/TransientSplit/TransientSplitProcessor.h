@@ -8,7 +8,8 @@
 #include "Presets/PresetManager.h"
 
 class TransientSplitProcessor : public juce::AudioProcessor,
-                                private juce::Timer
+                                private juce::Timer,
+                                private juce::ValueTree::Listener
 {
 public:
     TransientSplitProcessor();
@@ -48,7 +49,13 @@ public:
 private:
     using RawValue = OmniSplitRawParams::Value;
 
-    void updateEngineParameters();
+    void updateEngineParameters(int numSamples = 0);
+    void updateXYPad(int pad, float x, float y, float speedOffset, double seconds);
+    void recordXYMotion();
+    void loadXYMotion();
+
+    void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;
+    void valueTreeRedirected(juce::ValueTree&) override;
     void timerCallback() override;
 
     juce::UndoManager undoManager;
@@ -58,6 +65,10 @@ private:
     TransientSplitEngine engine;
 
     int currentProgramIndex = 0;
+    double currentSampleRate = 48000.0;
+
+    std::array<std::vector<XYMotionPoint>, 2> recordedMotion;
+    std::array<bool, 2> wasRecording {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TransientSplitProcessor)
 };

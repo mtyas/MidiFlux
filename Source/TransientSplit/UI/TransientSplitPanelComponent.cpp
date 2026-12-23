@@ -38,11 +38,11 @@ TransientSplitPanelComponent::TransientSplitPanelComponent(juce::AudioProcessorV
     threshSlider.setNumDecimalPlacesToDisplay(1);
 
     setupDial(lookaheadSlider, lookaheadLabel, "LOOKAHEAD", cyan);
-    lookaheadSlider.setTextValueSuffix(" spls");
-    lookaheadSlider.setNumDecimalPlacesToDisplay(0);
+    lookaheadSlider.setTextValueSuffix(" ms");
+    lookaheadSlider.setNumDecimalPlacesToDisplay(1);
 
-    modeCombo.addItem("Fast Transient", 1);
-    modeCombo.addItem("Extended Pluck", 2);
+    if (auto* mode = dynamic_cast<juce::AudioParameterChoice*>(apvts.getParameter(IDs::splitMode.getParamID())))
+        modeCombo.addItemList(mode->choices, 1);
     addAndMakeVisible(modeCombo);
 
     modeLabel.setText("DETECTION", juce::dontSendNotification);
@@ -63,6 +63,34 @@ TransientSplitPanelComponent::TransientSplitPanelComponent(juce::AudioProcessorV
         apvts, IDs::splitLookahead.getParamID(), lookaheadSlider);
     modeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         apvts, IDs::splitMode.getParamID(), modeCombo);
+
+    const auto setupStrip = [&](StreamStrip& strip, const juce::String& name, const juce::Colour& colour,
+                                const juce::ParameterID& levelId, const juce::ParameterID& panId,
+                                const juce::ParameterID& soloId, const juce::ParameterID& muteId)
+    {
+        strip.title.setText(name, juce::dontSendNotification);
+        strip.title.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        strip.title.setColour(juce::Label::textColourId, colour);
+        addAndMakeVisible(strip.title);
+
+        setupDial(strip.level, strip.levelLabel, "LEVEL", colour);
+        setupDial(strip.pan, strip.panLabel, "PAN", colour);
+        for (auto* button : { &strip.solo, &strip.mute })
+        {
+            button->setClickingTogglesState(true);
+            button->getProperties().set("accentColor", (button == &strip.solo ? juce::Colour(0xffffcc00) : juce::Colour(0xffff3b30)).toString());
+            addAndMakeVisible(*button);
+        }
+
+        using State = juce::AudioProcessorValueTreeState;
+        strip.levelAttachment = std::make_unique<State::SliderAttachment>(apvts, levelId.getParamID(), strip.level);
+        strip.panAttachment = std::make_unique<State::SliderAttachment>(apvts, panId.getParamID(), strip.pan);
+        strip.soloAttachment = std::make_unique<State::ButtonAttachment>(apvts, soloId.getParamID(), strip.solo);
+        strip.muteAttachment = std::make_unique<State::ButtonAttachment>(apvts, muteId.getParamID(), strip.mute);
+        strip.level.setTextValueSuffix(" dB");
+    };
+    setupStrip(strips[0], "ATTACK STREAM", cyan, IDs::transientGain, IDs::transientPan, IDs::transientSolo, IDs::transientMute);
+    setupStrip(strips[1], "BODY STREAM", amber, IDs::sustainGain, IDs::sustainPan, IDs::sustainSolo, IDs::sustainMute);
 }
 
 void TransientSplitPanelComponent::paint(juce::Graphics& g)
@@ -76,6 +104,14 @@ void TransientSplitPanelComponent::paint(juce::Graphics& g)
     g.setColour(TransientLookAndFeel::textMuted);
     g.setFont(juce::FontOptions(10.5f));
     g.drawText("High-speed envelope & ratio extraction feeds pure Attack & Sustain streams to any slot", 16, 28, 550, 16, juce::Justification::left);
+
+    for (const auto& strip : strips)
+    {
+        g.setColour(juce::Colour(0xff12141a));
+        g.fillRoundedRectangle(strip.bounds.toFloat(), 6.0f);
+        g.setColour(juce::Colour(0xff222736));
+        g.drawRoundedRectangle(strip.bounds.toFloat().reduced(0.5f), 6.0f, 1.0f);
+    }
 }
 
 void TransientSplitPanelComponent::resized()
@@ -88,7 +124,29 @@ void TransientSplitPanelComponent::resized()
 
     area.removeFromTop(8); // Gap
 
-    // Bottom row: 5 dials + 1 combo
+    // Attack and Body strips along the bottom
+    auto stripRow = area.removeFromBottom(juce::roundToInt(area.getHeight() * 0.44f));
+    area.removeFromBottom(8);
+    for (auto& strip : strips)
+    {
+        strip.bounds = stripRow.removeFromLeft(&strip == &strips.front() ? (stripRow.getWidth() - 8) / 2 : stripRow.getWidth());
+        stripRow.removeFromLeft(8);
+
+        auto inner = strip.bounds.reduced(10, 6);
+        auto side = inner.removeFromLeft(juce::jmin(130, inner.getWidth() / 3));
+        strip.title.setBounds(side.removeFromTop(20));
+        side.removeFromTop(4);
+        strip.solo.setBounds(side.removeFromTop(26).reduced(4, 1));
+        strip.mute.setBounds(side.removeFromTop(26).reduced(4, 1));
+
+        auto levelArea = inner.removeFromLeft(inner.getWidth() / 2);
+        strip.levelLabel.setBounds(levelArea.removeFromBottom(14));
+        strip.level.setBounds(levelArea);
+        strip.panLabel.setBounds(inner.removeFromBottom(14));
+        strip.pan.setBounds(inner);
+    }
+
+    // Middle row: 5 dials + 1 combo
     const int itemW = area.getWidth() / 6;
 
     auto d1 = area.removeFromLeft(itemW);
@@ -113,6 +171,5 @@ void TransientSplitPanelComponent::resized()
 
     auto d6 = area;
     modeLabel.setBounds(d6.removeFromBottom(14));
-    d6.reduce(4, 12);
-    modeCombo.setBounds(d6);
+    modeCombo.setBounds(d6.withSizeKeepingCentre(d6.getWidth() - 8, juce::jmin(26, d6.getHeight())));
 }

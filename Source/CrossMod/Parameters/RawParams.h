@@ -85,4 +85,10 @@ public:
     const Value reverbFxDamping = find(CrossModIDs::reverbFxDamping);
     const Value reverbFxTone = find(CrossModIDs::reverbFxTone);
     const Value reverbFxMix = find(CrossModIDs::reverbFxMix);
+    const Value osc1Drawn = find(CrossModIDs::osc1Drawn);
+    const Value osc1WavePos = find(CrossModIDs::osc1WavePos);
+    const Value osc2Drawn = find(CrossModIDs::osc2Drawn);
+    const Value osc2WavePos = find(CrossModIDs::osc2WavePos);
+    const Value mpeOn = find(CrossModIDs::mpeOn);
+    const Value mpeBendRange = find(CrossModIDs::mpeBendRange);
 };

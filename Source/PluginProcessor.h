@@ -4,6 +4,7 @@
 #include <clap-juce-extensions/clap-juce-extensions.h>
 #include "Engine/MidiChainProcessor.h"
 #include "Engine/HostParameters.h"
+#include "Common/MidiCapture.h"
 #include <mutex>
 
 namespace MidiFlux
@@ -44,6 +45,7 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     MidiChainProcessor& getChain() { return chain; }
+    const MidiCapture& getOutputCapture() const { return outputCapture; }
 
     // Queue virtual keyboard MIDI messages from UI thread
     void injectVirtualMidi(const juce::MidiMessage& msg);
@@ -53,6 +55,7 @@ public:
 private:
     MidiChainProcessor chain;
     HostParameters hostParameters{ *this, chain };
+    MidiCapture outputCapture;
 
     // Lock-free / mutex queue for UI virtual keyboard notes
     std::mutex virtualMidiMutex;

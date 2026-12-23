@@ -36,6 +36,7 @@ target_sources(MidiFlux PRIVATE
     Source/Common/ScaleProgression.h
     Source/Common/RandomUtils.h
     Source/Common/MidiBlock.h
+    Source/Common/MidiCapture.h
     Source/Common/MidiBlockFactory.h
     Source/Common/MidiBlockFactory.cpp
 
@@ -228,16 +229,9 @@ clap_juce_extensions_plugin(TARGET CrossMod
 )
 
 # CrossMod Unit Tests
-add_executable(CrossModTests Tests/CrossModTests.cpp
-    Source/CrossMod/DSP/CrossModEngine.cpp
-    Source/CrossMod/Parameters/ParameterIDs.cpp
-    Source/CrossMod/Presets/PresetManager.cpp
-    Source/CrossMod/MIDI/MidiLearnManager.cpp
-)
+add_executable(CrossModTests Tests/CrossModTests.cpp)
 target_link_libraries(CrossModTests PRIVATE
-    juce::juce_audio_basics
-    juce::juce_audio_processors
-    juce::juce_gui_basics
+    CrossMod
     juce::juce_core
 )
 target_include_directories(CrossModTests PRIVATE Source Source/CrossMod)

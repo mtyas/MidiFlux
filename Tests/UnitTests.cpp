@@ -1072,6 +1072,78 @@ void testControlTextMatchesValue()
     std::cout << "  -> Percentages read as percentages!" << std::endl;
 }
 
+void testMidiCapture()
+{
+    std::cout << "[TEST] Capture of the last bars..." << std::endl;
+    auto capture = std::make_unique<MidiCapture>();
+    assert(capture->getLastBars(4).numNotes == 0);
+
+    // Host at 120 bpm starting on beat 9 (bar 3, second beat): a note on each beat, half a beat long
+    constexpr double rate = 48000.0;
+    constexpr int block = 480; // 0.02 beats
+    double ppq = 9.0;
+    int blocksDone = 0;
+    const auto play = [&](int blocks, bool playing, bool withNotes)
+    {
+        for (int b = 0; b < blocks; ++b, ++blocksDone, ppq += 0.02)
+        {
+            juce::MidiBuffer midi;
+            const int position = juce::roundToInt(ppq * 50.0) % 50;
+            if (withNotes && position == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60 + juce::roundToInt(ppq) % 4, (juce::uint8) 100), 0);
+            if (withNotes && position == 25) midi.addEvent(juce::MidiMessage::noteOff(1, 60 + (int) ppq % 4), 0);
+            int allocations = 0;
+            {
+                const AllocationCounter counter;
+                capture->record(midi, block, rate, 120.0, 4.0, playing, ppq);
+                allocations = counter.count();
+            }
+            assert(allocations == 0);
+        }
+    };
+    play(50 * 23, true, true); // to beat 32
+    const auto check = [&](const MidiCapture::Clip& clip, int bars)
+    {
+        assert(clip.numNotes == bars * 4 && std::abs(clip.lengthInBeats - bars * 4.0) < 1.0e-9);
+        int beat = 0;
+        for (const auto* e : clip.sequence)
+            if (e->message.isNoteOn())
+            {
+                assert(std::abs(e->message.getTimeStamp() - beat) < 1.0e-3); // lined up with the host's bars
+                assert(e->message.getNoteNumber() == 60 + beat % 4);
+                assert(e->noteOffObject != nullptr && std::abs(e->noteOffObject->message.getTimeStamp() - beat - 0.5) < 1.0e-3);
+                ++beat;
+            }
+    };
+    check(capture->getLastBars(4), 4);
+    ppq = 16.0; // the host loops back
+    play(200, true, true);
+    check(capture->getLastBars(2), 2);
+    play(1000, false, false); // stopping does not push the music out
+    check(capture->getLastBars(4), 4);
+
+    // The file reads back the same
+    const auto file = juce::File::createTempFile(".mid");
+    assert(MidiCapture::writeFile(capture->getLastBars(4), file));
+    juce::FileInputStream in(file);
+    juce::MidiFile read;
+    assert(read.readFrom(in) && read.getNumTracks() == 1 && read.getTimeFormat() == 960);
+    int notes = 0;
+    for (const auto* e : *read.getTrack(0))
+        notes += e->message.isNoteOn() ? 1 : 0;
+    assert(notes == 16);
+    file.deleteFile();
+
+    // More than it can hold: the newest stay
+    for (int i = 0; i < 20000; ++i)
+    {
+        juce::MidiBuffer midi;
+        midi.addEvent(i % 2 == 0 ? juce::MidiMessage::noteOn(2, 40, (juce::uint8) 90) : juce::MidiMessage::noteOff(2, 40), 0);
+        capture->record(midi, block, rate, 120.0, 4.0, false, 0.0);
+    }
+    assert(capture->getLastBars(4).numNotes >= 399);
+    std::cout << "  -> The last bars are kept in time!" << std::endl;
+}
+
 void testNoStuckNotesWhenRackChanges()
 {
     std::cout << "[TEST] Running stuck-note tests for rack changes..." << std::endl;
@@ -1426,11 +1498,12 @@ int main()
 
     testMenusMatchWhatIsPlayed();
     testControlTextMatchesValue();
+    testMidiCapture();
     testNoStuckNotesWhenRackChanges();
     testEveryBlockUnderStress();
     testHostAutomation();
 
-    std::cout << "\n>>> ALL 18 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
+    std::cout << "\n>>> ALL 19 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
     userDataFolder().deleteRecursively();
     return 0;
 }

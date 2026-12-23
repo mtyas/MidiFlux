@@ -1,5 +1,11 @@
 #include "TransientSplitProcessor.h"
 #include "UI/TransientSplitEditor.h"
+#include "Parameters/SavedState.h"
+
+namespace
+{
+    juce::Identifier xyMotionProperty(int pad) { return pad == 0 ? "xy1_motion" : "xy2_motion"; }
+}
 
 TransientSplitProcessor::TransientSplitProcessor()
     : AudioProcessor(BusesProperties()
@@ -11,19 +17,23 @@ TransientSplitProcessor::TransientSplitProcessor()
       apvts(*this, &undoManager, "Parameters", ParameterFactory::createParameterLayout()),
       presetManager(apvts)
 {
+    SavedState::stamp(apvts.state);
+    apvts.state.addListener(this);
 }
 
 TransientSplitProcessor::~TransientSplitProcessor()
 {
     stopTimer();
+    apvts.state.removeListener(this);
 }
 
 void TransientSplitProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    currentSampleRate = sampleRate;
     engine.prepare(sampleRate, samplesPerBlock);
     updateEngineParameters();
     setLatencySamples(engine.getLookaheadSamples());
-    startTimerHz(20);
+    startTimerHz(XYMotionLoop::PointsPerSecond);
 }
 
 void TransientSplitProcessor::releaseResources()
@@ -52,7 +62,22 @@ bool TransientSplitProcessor::isBusesLayoutSupported(const BusesLayout& layouts)
     return true;
 }
 
-void TransientSplitProcessor::updateEngineParameters()
+void TransientSplitProcessor::updateXYPad(int pad, float x, float y, float speedOffset, double seconds)
+{
+    auto& mod = engine.getModEngine();
+    const auto i = static_cast<size_t>(pad);
+    const float speed = raw.xySpeed[i]->load() * std::pow(2.0f, speedOffset * 2.0f);
+    const bool playing = raw.xyPlay[i]->load() > 0.5f && raw.xyRecord[i]->load() < 0.5f && !mod.isXYHeld(pad);
+
+    XYMotionPoint position { x, y };
+    mod.getXYMotion(pad).advance(playing, seconds, speed, position);
+    if (pad == 0)
+        mod.setXYPad1(position.x, position.y);
+    else
+        mod.setXYPad2(position.x, position.y);
+}
+
+void TransientSplitProcessor::updateEngineParameters(int numSamples)
 {
     auto& mod = engine.getModEngine();
 
@@ -121,11 +146,12 @@ void TransientSplitProcessor::updateEngineParameters()
     // 5. 2 XY Pads
     const float xy1X = raw.xy1_x->load();
     const float xy1Y = raw.xy1_y->load();
-    mod.setXYPad1(xy1X, xy1Y);
+    const double seconds = numSamples / currentSampleRate;
+    updateXYPad(0, xy1X, xy1Y, mod.getOffset(ModDest::XY1_Speed), seconds);
 
     const float xy2X = raw.xy2_x->load();
     const float xy2Y = raw.xy2_y->load();
-    mod.setXYPad2(xy2X, xy2Y);
+    updateXYPad(1, xy2X, xy2Y, mod.getOffset(ModDest::XY2_Speed), seconds);
 
     // 6. Mod Matrix Routings (8 slots)
     for (int i = 0; i < ModMatrix::NumRoutingSlots; ++i)
@@ -218,6 +244,9 @@ void TransientSplitProcessor::updateEngineParameters()
     const bool limiterOn     = raw.masterLimiter->load() > 0.5f;
 
     engine.setMasterParameters(masterBal, masterDryWet, masterGain, limiterOn);
+    engine.setOutputMode(static_cast<int>(raw.outputRoutingMode->load()));
+    engine.setListen(static_cast<int>(raw.listen->load()));
+    engine.setCompare(isOn(raw.loudnessMatch), isOn(raw.difference));
 
     // 10. Transient Chain Slots (Slots 1..4)
     auto& tChain = engine.getTransientChain();
@@ -330,7 +359,7 @@ void TransientSplitProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         auto aux2Part = part(aux2BusBuffer);
         auto aux3Part = part(aux3BusBuffer);
 
-        updateEngineParameters();
+        updateEngineParameters(length);
         engine.process(mainPart,
                        aux1Part.getNumChannels() > 0 ? &aux1Part : nullptr,
                        aux2Part.getNumChannels() > 0 ? &aux2Part : nullptr,
@@ -345,6 +374,46 @@ void TransientSplitProcessor::timerCallback()
     const int lookahead = engine.getLookaheadSamples();
     if (lookahead != getLatencySamples())
         setLatencySamples(lookahead);
+
+    recordXYMotion();
+}
+
+void TransientSplitProcessor::recordXYMotion()
+{
+    const std::array<std::pair<RawValue, RawValue>, 2> pads { { { raw.xy1_x, raw.xy1_y }, { raw.xy2_x, raw.xy2_y } } };
+    for (int pad = 0; pad < 2; ++pad)
+    {
+        const auto i = static_cast<size_t>(pad);
+        auto& points = recordedMotion[i];
+        const bool recording = raw.xyRecord[i]->load() > 0.5f;
+
+        if (recording && !wasRecording[i])
+            points.clear();
+        if (recording && points.size() < XYMotionLoop::MaxPoints)
+            points.push_back({ pads[i].first->load(), pads[i].second->load() });
+        if (!recording && wasRecording[i])
+            apvts.state.setProperty(xyMotionProperty(pad), XYMotionLoop::toText(points), nullptr);
+
+        wasRecording[i] = recording;
+    }
+}
+
+void TransientSplitProcessor::loadXYMotion()
+{
+    for (int pad = 0; pad < 2; ++pad)
+        engine.getModEngine().getXYMotion(pad).setPoints(
+            XYMotionLoop::fromText(apvts.state.getProperty(xyMotionProperty(pad)).toString()));
+}
+
+void TransientSplitProcessor::valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property)
+{
+    if (tree == apvts.state && (property == xyMotionProperty(0) || property == xyMotionProperty(1)))
+        loadXYMotion();
+}
+
+void TransientSplitProcessor::valueTreeRedirected(juce::ValueTree&)
+{
+    loadXYMotion();
 }
 
 juce::AudioProcessorEditor* TransientSplitProcessor::createEditor()
@@ -389,7 +458,12 @@ void TransientSplitProcessor::setStateInformation(const void* data, int sizeInBy
     std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
     if (xmlState != nullptr && xmlState->hasTagName(apvts.state.getType()))
     {
-        apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
+        auto state = juce::ValueTree::fromXml(*xmlState);
+        SavedState::upgrade(state);
+        for (const auto& id : { IDs::xy1_rec, IDs::xy2_rec }) // a project never opens in the middle of a recording
+            if (auto record = state.getChildWithProperty("id", id.getParamID()); record.isValid())
+                record.setProperty("value", 0.0f, nullptr);
+        apvts.replaceState(state);
     }
 }
 

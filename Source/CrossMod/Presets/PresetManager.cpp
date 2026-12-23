@@ -76,7 +76,7 @@ void PresetManager::restoreFactoryPresets()
                 {
                     juce::ValueTree p("PARAM");
                     p.setProperty("id", id, nullptr);
-                    p.setProperty("value", rp->getDefaultValue(), nullptr);
+                    p.setProperty("value", rp->convertFrom0to1(rp->getDefaultValue()), nullptr);
                     state.addChild(p, -1, nullptr);
                 }
             }

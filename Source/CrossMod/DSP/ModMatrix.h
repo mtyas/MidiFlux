@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include "../Parameters/ParameterIDs.h"
 
 struct ModSourceValues
@@ -17,6 +18,7 @@ struct ModSourceValues
     float pitchBend = 0.0f;
     float aftertouch = 0.0f;
     float keyTrack = 0.0f;
+    float slide = 0.0f;
 
     float get(ModSource src) const
     {
@@ -33,6 +35,7 @@ struct ModSourceValues
             case ModSource::PitchBend:  return pitchBend;
             case ModSource::Aftertouch: return aftertouch;
             case ModSource::KeyTrack:   return keyTrack;
+            case ModSource::Slide:      return slide;
             default:                    return 0.0f;
         }
     }
@@ -78,6 +81,10 @@ struct ModDestinationOffsets
     float osc2Glide = 0.0f;
     float stereoWidth = 0.0f;
 
+    // Drawn waves
+    float osc1Wave = 0.0f;
+    float osc2Wave = 0.0f;
+
     void reset()
     {
         osc1PitchSemis = 0.0f;
@@ -113,6 +120,9 @@ struct ModDestinationOffsets
         osc1Glide = 0.0f;
         osc2Glide = 0.0f;
         stereoWidth = 0.0f;
+
+        osc1Wave = 0.0f;
+        osc2Wave = 0.0f;
     }
 };
 
@@ -121,6 +131,20 @@ struct ModMatrixSlot
     ModSource source = ModSource::None;
     ModDestination destination = ModDestination::None;
     float amount = 0.0f;
+    ModCurve curve = ModCurve::Linear;
+
+    /** Bends the source's response; the sign stays */
+    float shape(float x) const noexcept
+    {
+        switch (curve)
+        {
+            case ModCurve::Exponential: return x * std::abs(x);
+            case ModCurve::Logarithmic: return std::copysign(std::sqrt(std::abs(x)), x);
+            case ModCurve::SCurve:      return std::abs(x) >= 1.0f ? x : x * (1.5f - 0.5f * x * x);
+            case ModCurve::Steps:       return std::round(x * 8.0f) * 0.125f;
+            default:                    return x;
+        }
+    }
 };
 
 class ModMatrix
@@ -131,10 +155,14 @@ public:
         numActiveSlots = 0;
     }
 
-    void setSlot(int slotIndex, ModSource src, ModDestination dest, float amount)
+    void setSlot(int slotIndex, ModSource src, ModDestination dest, float amount, ModCurve curve = ModCurve::Linear)
     {
         if (slotIndex >= 0 && slotIndex < CrossModIDs::NUM_MOD_SLOTS)
         {
+            const auto& old = slots[slotIndex];
+            if (old.source == src && old.destination == dest && old.amount == amount && old.curve == curve)
+                return;
+            slots[slotIndex].curve = curve;
             slots[slotIndex].source = src;
             slots[slotIndex].destination = dest;
             slots[slotIndex].amount = amount;
@@ -147,7 +175,7 @@ public:
         for (int idx = 0; idx < numActiveSlots; ++idx)
         {
             const auto& slot = slots[activeSlotIndices[idx]];
-            float rawSrc = sources.get(slot.source);
+            float rawSrc = slot.shape(sources.get(slot.source));
             float modulation = rawSrc * slot.amount;
 
             switch (slot.destination)
@@ -272,6 +300,14 @@ public:
 
                 case ModDestination::StereoWidth:
                     offsets.stereoWidth += modulation;
+                    break;
+
+                case ModDestination::Osc1Wave:
+                    offsets.osc1Wave += modulation;
+                    break;
+
+                case ModDestination::Osc2Wave:
+                    offsets.osc2Wave += modulation;
                     break;
 
                 default:

@@ -1,4 +1,5 @@
 #include "ParameterIDs.h"
+#include <map>
 
 juce::StringArray ParameterFactory::getVoiceModeChoices()
 {
@@ -65,7 +66,8 @@ juce::StringArray ParameterFactory::getModSourceChoices()
         "Mod Wheel",
         "Pitch Bend",
         "Aftertouch",
-        "Key Track"
+        "Key Track",
+        "MPE Slide"
     };
 }
 
@@ -101,8 +103,56 @@ juce::StringArray ParameterFactory::getModDestinationChoices()
         "Reverb FX Amount",
         "Osc 1 Glide",
         "Osc 2 Glide",
-        "Stereo Width"
+        "Stereo Width",
+        "Osc 1 Wave",
+        "Osc 2 Wave"
     };
+}
+
+juce::StringArray ParameterFactory::getModCurveChoices()
+{
+    return { "Linear", "Exponential", "Logarithmic", "S-Curve", "8 Steps" };
+}
+
+ModDestination ParameterFactory::getModDestinationFor(const juce::String& parameterID)
+{
+    static const std::map<juce::String, ModDestination> destinations {
+        { CrossModIDs::osc1Coarse.getParamID(), ModDestination::Osc1Pitch },
+        { CrossModIDs::osc1Fine.getParamID(), ModDestination::Osc1Pitch },
+        { CrossModIDs::osc2Coarse.getParamID(), ModDestination::Osc2Pitch },
+        { CrossModIDs::osc2Fine.getParamID(), ModDestination::Osc2Pitch },
+        { CrossModIDs::crossMod1to2.getParamID(), ModDestination::CrossMod1to2 },
+        { CrossModIDs::crossMod2to1.getParamID(), ModDestination::CrossMod2to1 },
+        { CrossModIDs::osc1Level.getParamID(), ModDestination::Osc1Level },
+        { CrossModIDs::osc2Level.getParamID(), ModDestination::Osc2Level },
+        { CrossModIDs::subOscLevel.getParamID(), ModDestination::SubOscLevel },
+        { CrossModIDs::filterCutoff.getParamID(), ModDestination::FilterCutoff },
+        { CrossModIDs::filterResonance.getParamID(), ModDestination::FilterResonance },
+        { CrossModIDs::masterVolume.getParamID(), ModDestination::VCALevel },
+        { CrossModIDs::masterPan.getParamID(), ModDestination::VCAPan },
+        { CrossModIDs::lfo1Rate.getParamID(), ModDestination::LFO1Rate },
+        { CrossModIDs::lfo2Rate.getParamID(), ModDestination::LFO2Rate },
+        { CrossModIDs::voiceCrossMod.getParamID(), ModDestination::VoiceCrossModDepth },
+        { CrossModIDs::modFxRate.getParamID(), ModDestination::ModFxRate },
+        { CrossModIDs::modFxDepth.getParamID(), ModDestination::ModFxDepth },
+        { CrossModIDs::modFxFeedback.getParamID(), ModDestination::ModFxFeedback },
+        { CrossModIDs::modFxMix.getParamID(), ModDestination::ModFxMix },
+        { CrossModIDs::delayFxTime.getParamID(), ModDestination::DelayFxTime },
+        { CrossModIDs::delayFxFeedback.getParamID(), ModDestination::DelayFxFeedback },
+        { CrossModIDs::delayFxTone.getParamID(), ModDestination::DelayFxTone },
+        { CrossModIDs::delayFxMix.getParamID(), ModDestination::DelayFxMix },
+        { CrossModIDs::reverbFxDecay.getParamID(), ModDestination::ReverbFxDecay },
+        { CrossModIDs::reverbFxDamping.getParamID(), ModDestination::ReverbFxDamping },
+        { CrossModIDs::reverbFxTone.getParamID(), ModDestination::ReverbFxTone },
+        { CrossModIDs::reverbFxMix.getParamID(), ModDestination::ReverbFxMix },
+        { CrossModIDs::osc1Glide.getParamID(), ModDestination::Osc1Glide },
+        { CrossModIDs::osc2Glide.getParamID(), ModDestination::Osc2Glide },
+        { CrossModIDs::stereoWidth.getParamID(), ModDestination::StereoWidth },
+        { CrossModIDs::osc1WavePos.getParamID(), ModDestination::Osc1Wave },
+        { CrossModIDs::osc2WavePos.getParamID(), ModDestination::Osc2Wave },
+    };
+    const auto found = destinations.find(parameterID);
+    return found != destinations.end() ? found->second : ModDestination::None;
 }
 
 juce::StringArray ParameterFactory::getModFxTypeChoices()
@@ -306,11 +356,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         CrossModIDs::lfo2Retrig, "LFO 2 Retrigger", false));
 
-    // Modulation Matrix (8 Slots)
+    // Modulation Matrix (16 Slots)
     auto sourceChoices = getModSourceChoices();
     auto destChoices = getModDestinationChoices();
 
-    for (int i = 0; i < CrossModIDs::NUM_MOD_SLOTS; ++i)
+    constexpr int firstSlotsInOldOrder = 8;
+    const auto addSlot = [&](int i)
     {
         params.push_back(std::make_unique<juce::AudioParameterChoice>(
             CrossModIDs::modSlotSource(i), "Slot " + juce::String(i + 1) + " Source",
@@ -323,7 +374,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             CrossModIDs::modSlotAmount(i), "Slot " + juce::String(i + 1) + " Amount",
             juce::NormalisableRange<float>(-1.0f, 1.0f, 0.005f), 0.0f));
-    }
+    };
+    for (int i = 0; i < firstSlotsInOldOrder; ++i)
+        addSlot(i);
 
     // Modulation Effect
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
@@ -380,6 +433,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
     // FX Routing Order
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         CrossModIDs::fxRoutingOrder, "FX Routing Order", getFxOrderChoices(), 0));
+
+    // Added later: new parameters go last, so hosts that count parameters keep finding the old ones
+    for (int i = 0; i < CrossModIDs::NUM_MOD_SLOTS; ++i)
+    {
+        if (i >= firstSlotsInOldOrder)
+            addSlot(i);
+        params.push_back(std::make_unique<juce::AudioParameterChoice>(
+            CrossModIDs::modSlotCurve(i), "Slot " + juce::String(i + 1) + " Curve", getModCurveChoices(), 0));
+    }
+
+    const juce::NormalisableRange<float> unit(0.0f, 1.0f, 0.001f);
+    params.push_back(std::make_unique<juce::AudioParameterBool>(CrossModIDs::osc1Drawn, "Osc 1 Drawn Wave", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::osc1WavePos, "Osc 1 Wave Position", unit, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(CrossModIDs::osc2Drawn, "Osc 2 Drawn Wave", false));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::osc2WavePos, "Osc 2 Wave Position", unit, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(CrossModIDs::mpeOn, "MPE", false));
+    params.push_back(std::make_unique<juce::AudioParameterInt>(CrossModIDs::mpeBendRange, "MPE Bend Range", 1, 96, 48));
 
     return { params.begin(), params.end() };
 }

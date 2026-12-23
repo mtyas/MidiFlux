@@ -15,6 +15,7 @@
    - 4.4 [Solo, Bypass & Clean Release Logic](#44-solo-bypass--clean-release-logic)
    - 4.5 [DAW Transport & Sync Status](#45-daw-transport--sync-status)
    - 4.6 [Host Automation](#46-host-automation)
+   - 4.7 [Drag Out as MIDI](#47-drag-out-as-midi)
 5. [Scale Progression Sequencer](#5-scale-progression-sequencer)
    - 5.1 [Timeline & Block Editor](#51-timeline--block-editor)
    - 5.2 [DAW Song Synchronization](#52-daw-song-synchronization)
@@ -148,6 +149,10 @@ Your DAW can automate the rack:
 - **Modules**: the first 12 modules each get an automation slot with On, Solo, Routing and all of the module's own controls. The names in your DAW follow the module, for example `Slot 2 Arpeggiator: Rate`.
 - **Which slot is it?** Right-click a control: the menu shows its name in the DAW's automation list.
 - **Moving modules** keeps their slot, so automation moves with them. Removing a module frees its slot, and the next module you add takes the first free one.
+
+### 4.7 Drag Out as MIDI
+
+MidiFlux always remembers what it has just played. Drag the **DRAG MIDI** tile (bottom right) into your DAW to drop the last bars as a MIDI clip, lined up with the bars of your song. Click the tile to choose 1, 2, 4, 8 or 16 bars, or to save a `.mid` file.
 
 ---
 

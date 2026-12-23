@@ -40,7 +40,8 @@ public:
         }
         noteStack.clear();
         sustainPedal = false;
-        sustainedNotes.fill(false);
+        clearSustainedNotes();
+        mpe.reset();
 
         for (int i = 0; i < NUM_VOICES; ++i)
             voices[i].setSeed(0x9e3779b9u * (uint32_t) (i + 3));
@@ -82,20 +83,38 @@ public:
         sustainPedal = down;
         if (down) return;
 
-        for (int note = 0; note < 128; ++note)
-            if (std::exchange(sustainedNotes[(size_t) note], false))
-                releaseNote(note);
+        for (int channel = 0; channel <= 16; ++channel)
+            for (int note = 0; note < 128; ++note)
+                if (std::exchange(sustainedNotes[(size_t) channel][(size_t) note], false))
+                    releaseNote(note, channel);
     }
 
-    void noteOn(int midiNote, float velocity)
+    MpeInput& getMpe() noexcept { return mpe; }
+    NoteTuning& getTuning() noexcept { return tuning; }
+
+    void setDrawnWave(int oscillator, std::shared_ptr<const WaveTable> table) { waveSlots[(size_t) oscillator].set(std::move(table)); }
+
+    void setDrawnWaveUse(bool use1, float position1, bool use2, float position2) noexcept
+    {
+        const auto* table1 = waveSlots[0].get();
+        const auto* table2 = waveSlots[1].get();
+        for (auto& voice : voices)
+            voice.setDrawnWaves(use1 ? table1 : nullptr, position1, use2 ? table2 : nullptr, position2);
+    }
+
+    /** channel is only given with MPE, where each key has its own */
+    void noteOn(int midiNote, float velocity, int channel = 0)
     {
         if (velocity <= 0.001f)
         {
-            noteOff(midiNote);
+            noteOff(midiNote, channel);
             return;
         }
 
-        sustainedNotes[(size_t) (midiNote & 127)] = false;
+        if (tuning.isActive() && !tuning.isNoteUsed(midiNote))
+            return;
+
+        sustainedNotes[(size_t) channel][(size_t) (midiNote & 127)] = false;
 
         // LFO retriggering
         if (lfo1Retrig) lfo1.resetPhase();
@@ -105,15 +124,16 @@ public:
         {
             bool isLegato = !noteStack.empty() && voices[0].isActive();
             removeFromNoteStack(midiNote);
-            noteStack.push_back({ midiNote, velocity });
+            noteStack.push_back({ midiNote, velocity, channel });
 
             voices[0].noteOn(midiNote, velocity, isLegato, currentGlide1Sec, currentGlide2Sec, lastPlayedMidiNote);
+            voices[0].setChannel(channel);
         }
         else if (currentVoiceMode == VoiceMode::MonoUnison)
         {
             bool isLegato = !noteStack.empty() && voices[0].isActive();
             removeFromNoteStack(midiNote);
-            noteStack.push_back({ midiNote, velocity });
+            noteStack.push_back({ midiNote, velocity, channel });
 
             constexpr int UNISON_COUNT = 8;
             for (int u = 0; u < UNISON_COUNT; ++u)
@@ -124,12 +144,13 @@ public:
                     voices[u].setInitialPhase(phi, phi + 1.5707963f, phi * 0.5f);
                 }
                 voices[u].noteOn(midiNote, velocity, isLegato, currentGlide1Sec, currentGlide2Sec, lastPlayedMidiNote);
+                voices[u].setChannel(channel);
             }
         }
         else
         {
             // Polyphonic modes (PolyMultiMono, CyclicRing, SympatheticAll, RootDriver, ChaosDiffuse)
-            int voiceIndex = findVoicePlayingNote(midiNote);
+            int voiceIndex = findVoicePlayingNote(midiNote, channel);
             if (voiceIndex < 0)
             {
                 voiceIndex = findFreeVoiceIndex();
@@ -138,21 +159,22 @@ public:
             if (voiceIndex >= 0)
             {
                 voices[voiceIndex].noteOn(midiNote, velocity, false, currentGlide1Sec, currentGlide2Sec, lastPlayedMidiNote);
+                voices[voiceIndex].setChannel(channel);
                 voiceAge[voiceIndex] = ++voiceAgeCounter;
             }
         }
         lastPlayedMidiNote = (float)midiNote;
     }
 
-    void noteOff(int midiNote)
+    void noteOff(int midiNote, int channel = 0)
     {
         if (sustainPedal)
-            sustainedNotes[(size_t) (midiNote & 127)] = true;
+            sustainedNotes[(size_t) channel][(size_t) (midiNote & 127)] = true;
         else
-            releaseNote(midiNote);
+            releaseNote(midiNote, channel);
     }
 
-    void releaseNote(int midiNote)
+    void releaseNote(int midiNote, int channel = 0)
     {
         if (currentVoiceMode == VoiceMode::Mono)
         {
@@ -165,6 +187,7 @@ public:
             {
                 auto& lastNote = noteStack.back();
                 voices[0].noteOn(lastNote.first, lastNote.second, true, currentGlide1Sec, currentGlide2Sec, lastPlayedMidiNote);
+                voices[0].setChannel(lastNote.channel);
                 lastPlayedMidiNote = (float)lastNote.first;
             }
         }
@@ -182,7 +205,10 @@ public:
                 auto& lastNote = noteStack.back();
                 constexpr int UNISON_COUNT = 8;
                 for (int u = 0; u < UNISON_COUNT; ++u)
+                {
                     voices[u].noteOn(lastNote.first, lastNote.second, true, currentGlide1Sec, currentGlide2Sec, lastPlayedMidiNote);
+                    voices[u].setChannel(lastNote.channel);
+                }
                 lastPlayedMidiNote = (float)lastNote.first;
             }
         }
@@ -190,7 +216,7 @@ public:
         {
             for (int i = 0; i < NUM_VOICES; ++i)
             {
-                if (voices[i].isActive() && voices[i].getActiveMidiNote() == midiNote)
+                if (voices[i].isActive() && voices[i].getActiveMidiNote() == midiNote && voices[i].getChannel() == channel)
                 {
                     voices[i].noteOff();
                 }
@@ -205,7 +231,7 @@ public:
             voice.noteOff();
         }
         sustainPedal = false;
-        sustainedNotes.fill(false);
+        clearSustainedNotes();
         noteStack.clear();
     }
 
@@ -224,9 +250,9 @@ public:
         aftertouch = std::clamp(normalized0to1, 0.0f, 1.0f);
     }
 
-    void setModMatrixSlot(int slotIndex, ModSource src, ModDestination dest, float amount)
+    void setModMatrixSlot(int slotIndex, ModSource src, ModDestination dest, float amount, ModCurve curve = ModCurve::Linear)
     {
-        modMatrix.setSlot(slotIndex, src, dest, amount);
+        modMatrix.setSlot(slotIndex, src, dest, amount, curve);
     }
 
     // Process a block of stereo audio
@@ -277,6 +303,13 @@ public:
 
         float* channelDataL = buffer.getWritePointer(0);
         float* channelDataR = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : nullptr;
+
+        tuning.update();
+        for (auto& voice : voices)
+        {
+            voice.setTuning(tuning.isActive() ? &tuning : nullptr);
+            voice.setExpression(mpe.get(voice.getChannel()));
+        }
 
         // Track active voice indices for voice-crossmod ring / unison
         ActiveVoices activeIndices;
@@ -631,22 +664,27 @@ private:
     };
 
     bool sustainPedal = false;
-    std::array<bool, 128> sustainedNotes {};
+    std::array<std::array<bool, 128>, 17> sustainedNotes {};
+    void clearSustainedNotes() noexcept { for (auto& channel : sustainedNotes) channel.fill(false); }
+
+    MpeInput mpe;
+    NoteTuning tuning;
+    std::array<WaveTableSlot, 2> waveSlots;
     std::vector<float> monoScratch;
 
     void removeFromNoteStack(int midiNote)
     {
         noteStack.erase(
             std::remove_if(noteStack.begin(), noteStack.end(),
-                           [midiNote](const std::pair<int, float>& p) { return p.first == midiNote; }),
+                           [midiNote](const HeldNote& p) { return p.first == midiNote; }),
             noteStack.end());
     }
 
-    int findVoicePlayingNote(int midiNote)
+    int findVoicePlayingNote(int midiNote, int channel)
     {
         for (int i = 0; i < NUM_VOICES; ++i)
         {
-            if (voices[i].isActive() && voices[i].getActiveMidiNote() == midiNote)
+            if (voices[i].isActive() && voices[i].getActiveMidiNote() == midiNote && voices[i].getChannel() == channel)
                 return i;
         }
         return -1;
@@ -688,7 +726,8 @@ private:
     std::array<uint64_t, NUM_VOICES> voiceAge { 0 };
     uint64_t voiceAgeCounter = 0;
 
-    std::vector<std::pair<int, float>> noteStack; // for mono legato
+    struct HeldNote { int first; float second; int channel; };
+    std::vector<HeldNote> noteStack; // for mono legato
     float currentGlide1Sec = 0.0f;
     float currentGlide2Sec = 0.0f;
     float lastPlayedMidiNote = -1.0f;

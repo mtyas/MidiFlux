@@ -78,8 +78,8 @@ namespace CrossModIDs
     inline const juce::ParameterID lfo2SyncRate     { "lfo2SyncRate", 1 };
     inline const juce::ParameterID lfo2Retrig       { "lfo2Retrig", 1 };
 
-    // Modulation Matrix Slot IDs (8 slots)
-    constexpr int NUM_MOD_SLOTS = 8;
+    // Modulation Matrix Slot IDs (16 slots)
+    constexpr int NUM_MOD_SLOTS = 16;
     inline juce::ParameterID modSlotSource(int slot)
     {
         return juce::ParameterID("modSlotSource_" + juce::String(slot), 1);
@@ -92,6 +92,21 @@ namespace CrossModIDs
     {
         return juce::ParameterID("modSlotAmount_" + juce::String(slot), 1);
     }
+
+    inline juce::ParameterID modSlotCurve(int slot)
+    {
+        return juce::ParameterID("modSlotCurve_" + juce::String(slot), 1);
+    }
+
+    // Drawn oscillator waves
+    inline const juce::ParameterID osc1Drawn        { "osc1Drawn", 1 };
+    inline const juce::ParameterID osc1WavePos      { "osc1WavePos", 1 };
+    inline const juce::ParameterID osc2Drawn        { "osc2Drawn", 1 };
+    inline const juce::ParameterID osc2WavePos      { "osc2WavePos", 1 };
+
+    // MPE
+    inline const juce::ParameterID mpeOn            { "mpeOn", 1 };
+    inline const juce::ParameterID mpeBendRange     { "mpeBendRange", 1 };
 
     // Modulation Effect
     inline const juce::ParameterID modFxType        { "modFxType", 1 };
@@ -194,6 +209,7 @@ enum class ModSource
     PitchBend,
     Aftertouch,
     KeyTrack,
+    Slide,
     Count
 };
 
@@ -232,7 +248,18 @@ enum class ModDestination
     Osc1Glide,
     Osc2Glide,
     StereoWidth,
+    Osc1Wave,
+    Osc2Wave,
     Count
+};
+
+enum class ModCurve
+{
+    Linear = 0,
+    Exponential,
+    Logarithmic,
+    SCurve,
+    Steps
 };
 
 class ParameterFactory
@@ -249,6 +276,9 @@ public:
     static juce::StringArray getSyncRateChoices();
     static juce::StringArray getModSourceChoices();
     static juce::StringArray getModDestinationChoices();
+    static juce::StringArray getModCurveChoices();
+    /** The matrix destination that moves a parameter, or None */
+    static ModDestination getModDestinationFor(const juce::String& parameterID);
     static juce::StringArray getModFxTypeChoices();
     static juce::StringArray getDelayFxTypeChoices();
     static juce::StringArray getReverbFxTypeChoices();

@@ -1,4 +1,5 @@
 #include "PresetManager.h"
+#include "../Parameters/SavedState.h"
 #include "../Parameters/ParameterIDs.h"
 
 PresetManager::PresetManager(juce::AudioProcessorValueTreeState& state)
@@ -230,7 +231,9 @@ bool PresetManager::loadPresetFromFile(const juce::File& file)
 
     if (paramsElement != nullptr)
     {
-        apvts.replaceState(juce::ValueTree::fromXml(*paramsElement));
+        auto state = juce::ValueTree::fromXml(*paramsElement);
+        SavedState::upgrade(state);
+        apvts.replaceState(state);
         return true;
     }
 

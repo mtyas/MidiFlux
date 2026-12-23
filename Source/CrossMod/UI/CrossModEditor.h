@@ -7,9 +7,11 @@
 #include "ModMatrixComponent.h"
 #include "FxSectionComponent.h"
 #include "CrossModKnob.h"
+#include "TuningButton.h"
+#include "WaveEditorComponent.h"
 #include "../CrossModProcessor.h"
 
-class CrossModEditor : public juce::AudioProcessorEditor, public juce::Timer
+class CrossModEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, public juce::Timer
 {
 public:
     explicit CrossModEditor(CrossModProcessor& p);
@@ -33,6 +35,8 @@ private:
     juce::TextButton undoBtn { "UNDO" };
     juce::TextButton redoBtn { "REDO" };
     juce::TextButton midiBtn { "MIDI" };
+    TuningButton tuneBtn;
+    juce::TooltipWindow tooltips { this, 600 };
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     // Voice & Polyphony
@@ -48,6 +52,8 @@ private:
     CrossModKnob osc1CoarseKnob;
     CrossModKnob osc1FineKnob;
     CrossModKnob osc1LevelKnob;
+    CrossModKnob osc1WaveKnob;
+    juce::TextButton osc1DrawBtn { "DRAW" };
 
     // Sub Osc
     juce::ComboBox subOscWaveformBox;
@@ -69,6 +75,8 @@ private:
     CrossModKnob osc2CoarseKnob;
     CrossModKnob osc2FineKnob;
     CrossModKnob osc2LevelKnob;
+    CrossModKnob osc2WaveKnob;
+    juce::TextButton osc2DrawBtn { "DRAW" };
 
     // Filter (VCF)
     CrossModKnob filterCutoffKnob;
@@ -103,7 +111,7 @@ private:
     CrossModKnob filtAttackKnob, filtDecayKnob, filtSustainKnob, filtReleaseKnob;
     CrossModKnob modAttackKnob, modDecayKnob, modSustainKnob, modReleaseKnob;
 
-    // Modulation Matrix Table (8 Slots)
+    // Modulation Matrix Table (16 Slots)
     ModMatrixComponent modMatrixComponent;
 
     // Studio Multi-FX Section (Modulation, Delay, Reverb, Order)

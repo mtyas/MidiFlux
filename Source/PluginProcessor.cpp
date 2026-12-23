@@ -122,6 +122,8 @@ void MidiFluxAudioProcessor::processBlock(juce::AudioBuffer<float>& audioBuffer,
 
     chain.setIsDawPlaying(ctx.isPlaying);
     chain.processMidi(midiMessages, ctx);
+    outputCapture.record(midiMessages, ctx.numSamples, ctx.sampleRate, ctx.bpm,
+                         ctx.timeSigNumerator * 4.0 / juce::jmax(1, ctx.timeSigDenominator), ctx.isPlaying, ctx.ppqPosition);
 }
 
 bool MidiFluxAudioProcessor::hasEditor() const

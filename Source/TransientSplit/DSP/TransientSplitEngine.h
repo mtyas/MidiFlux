@@ -14,6 +14,7 @@
 #include <cmath>
 #include <algorithm>
 #include <vector>
+#include <utility>
 
 struct VisualizerPoint
 {
@@ -244,6 +245,24 @@ public:
         enableLimiter = limiter;
     }
 
+    enum class OutputMode { StereoMix = 0, SplitDirect, Auto };
+
+    /** StereoMix puts every bus on the main output. SplitDirect sends Attack to the main output and Body to
+        the second one, without the effects. Auto uses whichever outputs the host has switched on. */
+    void setOutputMode(int mode) noexcept { outputMode = static_cast<OutputMode>(std::clamp(mode, 0, 2)); }
+
+    /** Plays one split on its own: 0 is off, 1 Attack, 2 Body, then in the order of the slot sources */
+    void setListen(int split) noexcept { listenSplit = std::clamp(split, 0, 15); }
+
+    /** Level-matches the processed sound to the input, and optionally outputs only what was changed */
+    void setCompare(bool matchLoudness, bool differenceOnly) noexcept
+    {
+        loudnessMatch = matchLoudness;
+        outputDifference = differenceOnly;
+    }
+
+    float getMatchGainDb() const noexcept { return 20.0f * std::log10(matchGainShown.load(std::memory_order_relaxed)); }
+
     void setHostBpm(double bpm) { modEngine.setBpm(bpm); }
     void syncToHostPosition(double ppqPosition, bool isPlaying) { modEngine.syncToHostPosition(ppqPosition, isPlaying); }
 
@@ -363,29 +382,7 @@ public:
             const int inChoice = slotInputSources[s];
             if (inChoice >= 1 && inChoice <= 16)
             {
-                const float* rootL = inL;
-                const float* rootR = inR;
-
-                switch (inChoice)
-                {
-                    case 1: rootL = inL; rootR = inR; break;                                  // Stereo In
-                    case 2: rootL = transBufferL.data(); rootR = transBufferR.data(); break;  // Attack
-                    case 3: rootL = sustBufferL.data();  rootR = sustBufferR.data();  break;  // Body
-                    case 4: rootL = filt1BufferL.data(); rootR = filt1BufferR.data(); break;  // Filter 1
-                    case 5: rootL = filt2BufferL.data(); rootR = filt2BufferR.data(); break;  // Filter 2
-                    case 6: rootL = filt3BufferL.data(); rootR = filt3BufferR.data(); break;  // Filter 3
-                    case 7: rootL = leftBufferL.data();  rootR = leftBufferR.data();  break;  // Left (L)
-                    case 8: rootL = rightBufferL.data(); rootR = rightBufferR.data(); break;  // Right (R)
-                    case 9: rootL = midBufferL.data();   rootR = midBufferR.data();   break;  // Mid (M)
-                    case 10: rootL = sideBufferL.data(); rootR = sideBufferR.data();  break;  // Side (S)
-                    case 11: rootL = dynHighBufferL.data(); rootR = dynHighBufferR.data(); break; // Dynamic High
-                    case 12: rootL = dynLowBufferL.data();  rootR = dynLowBufferR.data();  break; // Dynamic Low
-                    case 13: rootL = harmonicBufferL.data(); rootR = harmonicBufferR.data(); break; // Harmonic
-                    case 14: rootL = noiseBufferL.data();    rootR = noiseBufferR.data();    break; // Noise
-                    case 15: rootL = inPhaseBufferL.data();  rootR = inPhaseBufferR.data();  break; // In-Phase
-                    case 16: rootL = spatialBufferL.data();  rootR = spatialBufferR.data();  break; // Spatial
-                }
-
+                const auto [rootL, rootR] = getSplit(inChoice, inL, inR);
                 std::copy_n(rootL, numSamples, modularSlotBufferL[s].begin());
                 std::copy_n(rootR, numSamples, modularSlotBufferR[s].begin());
             }
@@ -532,8 +529,19 @@ public:
 
         const bool hasAuxBuses = (aux1Buffer != nullptr || aux2Buffer != nullptr || aux3Buffer != nullptr);
 
-        // If no auxiliary DAW buses active, sum all 4 buses into Bus 1 for stereo listening
-        if (!hasAuxBuses)
+        if (outputMode == OutputMode::SplitDirect)
+        {
+            std::copy_n(transBufferL.data(), numSamples, bus1AccumL.data());
+            std::copy_n(transBufferR.data(), numSamples, bus1AccumR.data());
+            std::copy_n(sustBufferL.data(), numSamples, bus2AccumL.data());
+            std::copy_n(sustBufferR.data(), numSamples, bus2AccumR.data());
+            for (auto* bus : { &bus3AccumL, &bus3AccumR, &bus4AccumL, &bus4AccumR })
+                std::fill_n(bus->data(), numSamples, 0.0f);
+        }
+
+        // Sum all 4 buses into Bus 1 when the host has no other outputs on, or when asked to
+        const bool sumToMain = !hasAuxBuses || outputMode == OutputMode::StereoMix;
+        if (sumToMain)
         {
             for (int i = 0; i < numSamples; ++i)
             {
@@ -541,6 +549,24 @@ public:
                 bus1AccumR[i] += bus2AccumR[i] + bus3AccumR[i] + bus4AccumR[i];
             }
         }
+
+        // Listen replaces everything with one split
+        if (listenSplit > 0)
+        {
+            const auto [splitL, splitR] = getSplit(listenSplit + 1, inL, inR);
+            std::copy_n(splitL, numSamples, bus1AccumL.data());
+            std::copy_n(splitR, numSamples, bus1AccumR.data());
+        }
+        if (sumToMain || listenSplit > 0)
+            for (auto* bus : { &bus2AccumL, &bus2AccumR, &bus3AccumL, &bus3AccumR, &bus4AccumL, &bus4AccumR })
+                std::fill_n(bus->data(), numSamples, 0.0f);
+
+        // Split Direct and Listen are heard as they are: dry signal would only be mixed back in
+        const float wetMix = (outputMode == OutputMode::SplitDirect || listenSplit > 0) ? 1.0f : masterDryWet;
+        const float dryMix = 1.0f - wetMix;
+        const float matchTarget = updateLoudnessMatch(numSamples);
+        const float matchStep = (matchTarget - matchGain) / static_cast<float>(numSamples);
+        const float differenceDry = (outputDifference && listenSplit == 0) ? 1.0f : 0.0f;
 
         float* outMainL = mainBuffer.getWritePointer(0);
         float* outMainR = (numChannels > 1) ? mainBuffer.getWritePointer(1) : outMainL;
@@ -554,8 +580,11 @@ public:
             const float drySampleR = dryBufferR[i];
 
             // Master Dry/Wet & Gain for Bus 1 (Main)
-            float finalL = (drySampleL * (1.0f - masterDryWet) + bus1AccumL[i] * masterDryWet) * masterGainLinear;
-            float finalR = (drySampleR * (1.0f - masterDryWet) + bus1AccumR[i] * masterDryWet) * masterGainLinear;
+            matchGain += matchStep;
+            const float wetGain = wetMix * matchGain;
+            const float dryGain = dryMix - differenceDry;
+            float finalL = (drySampleL * dryGain + bus1AccumL[i] * wetGain) * masterGainLinear;
+            float finalR = (drySampleR * dryGain + bus1AccumR[i] * wetGain) * masterGainLinear;
 
             if (enableLimiter)
             {
@@ -581,6 +610,9 @@ public:
                 visWriteIndex.store((wIdx + 1) % VisualizerBufferSize, std::memory_order_relaxed);
             }
         }
+
+        matchGain = matchTarget;
+        matchGainShown.store(matchTarget, std::memory_order_relaxed);
 
         // Render Aux Buses if DAW requested them
         auto renderAuxBus = [numSamples, this](juce::AudioBuffer<float>* buf, const std::vector<float>& accL, const std::vector<float>& accR)
@@ -622,6 +654,60 @@ public:
     int getVisualizerWriteIndex() const noexcept { return visWriteIndex.load(std::memory_order_relaxed); }
 
 private:
+    /** The left and right signal of a slot source, 1 (Stereo In) to 16 (Spatial) */
+    std::pair<const float*, const float*> getSplit(int choice, const float* inL, const float* inR) const noexcept
+    {
+        switch (choice)
+        {
+            case 2:  return { transBufferL.data(), transBufferR.data() };
+            case 3:  return { sustBufferL.data(), sustBufferR.data() };
+            case 4:  return { filt1BufferL.data(), filt1BufferR.data() };
+            case 5:  return { filt2BufferL.data(), filt2BufferR.data() };
+            case 6:  return { filt3BufferL.data(), filt3BufferR.data() };
+            case 7:  return { leftBufferL.data(), leftBufferR.data() };
+            case 8:  return { rightBufferL.data(), rightBufferR.data() };
+            case 9:  return { midBufferL.data(), midBufferR.data() };
+            case 10: return { sideBufferL.data(), sideBufferR.data() };
+            case 11: return { dynHighBufferL.data(), dynHighBufferR.data() };
+            case 12: return { dynLowBufferL.data(), dynLowBufferR.data() };
+            case 13: return { harmonicBufferL.data(), harmonicBufferR.data() };
+            case 14: return { noiseBufferL.data(), noiseBufferR.data() };
+            case 15: return { inPhaseBufferL.data(), inPhaseBufferR.data() };
+            case 16: return { spatialBufferL.data(), spatialBufferR.data() };
+            default: return { inL, inR };
+        }
+    }
+
+    /** Follows the average power of the input and the processed sound over about a second, and returns the
+        gain that makes them equal. Holds its value in silence. */
+    float updateLoudnessMatch(int numSamples) noexcept
+    {
+        if (!loudnessMatch || listenSplit > 0)
+        {
+            matchDryPower = matchWetPower = 0.0;
+            return 1.0f;
+        }
+
+        double dry = 0.0, wet = 0.0;
+        for (int i = 0; i < numSamples; ++i)
+        {
+            dry += dryBufferL[i] * dryBufferL[i] + dryBufferR[i] * dryBufferR[i];
+            wet += bus1AccumL[i] * bus1AccumL[i] + bus1AccumR[i] * bus1AccumR[i];
+        }
+        const double blockTime = numSamples / currentSampleRate;
+        if (dry / numSamples > 1.0e-7)
+        {
+            const double keep = std::exp(-blockTime / 0.8);
+            matchDryPower += (dry - matchDryPower * numSamples) * (1.0 - keep) / numSamples;
+            matchWetPower += (wet - matchWetPower * numSamples) * (1.0 - keep) / numSamples;
+        }
+        if (matchDryPower < 1.0e-9 || matchWetPower < 1.0e-9)
+            return matchGain;
+
+        const float wanted = std::clamp(static_cast<float>(std::sqrt(matchDryPower / matchWetPower)), 0.0631f, 15.85f);
+        return matchGain + (wanted - matchGain) * static_cast<float>(1.0 - std::exp(-blockTime / 0.15));
+    }
+
     using SlotLinks = std::array<uint8_t, 8>; // for each slot, one bit per slot it feeds
 
     SlotLinks getSlotLinks() const noexcept
@@ -746,6 +832,15 @@ private:
     float masterDryWet = 1.0f;
     float masterGainLinear = 1.0f;
     bool enableLimiter = true;
+
+    OutputMode outputMode = OutputMode::Auto;
+    int listenSplit = 0;
+    bool loudnessMatch = false;
+    bool outputDifference = false;
+    double matchDryPower = 0.0;
+    double matchWetPower = 0.0;
+    float matchGain = 1.0f;
+    std::atomic<float> matchGainShown { 1.0f };
 
     std::vector<float> dryBufferL, dryBufferR;
     std::vector<float> transBufferL, transBufferR;

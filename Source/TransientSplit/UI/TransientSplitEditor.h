@@ -71,11 +71,21 @@ private:
     juce::ToggleButton limiterButton { "LIMITER" };
     juce::ComboBox outputRoutingCombo;
 
+    juce::ComboBox listenCombo;
+    juce::Label listenLabel;
+    juce::ToggleButton matchButton { "MATCH" };
+    juce::ToggleButton differenceButton { "DIFF" };
+    juce::Label matchLabel;
+    juce::TooltipWindow tooltips { this, 600 };
+
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> balanceAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> dryWetAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> outGainAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> limiterAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> outputRoutingAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> listenAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> differenceAttachment;
 
     // Top Navigation Tabs (in user's exact requested order)
     juce::TextButton preProcTabBtn { "1. PRE-PROCESSORS" };

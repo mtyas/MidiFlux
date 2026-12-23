@@ -9,7 +9,7 @@
 #include "Presets/PresetManager.h"
 #include "MIDI/MidiLearnManager.h"
 
-class CrossModProcessor : public juce::AudioProcessor
+class CrossModProcessor : public juce::AudioProcessor, private juce::ValueTree::Listener
 {
 public:
     CrossModProcessor();
@@ -48,6 +48,12 @@ public:
     PresetManager& getPresetManager() { return presetManager; }
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
 
+    /** The drawn wave of an oscillator (0 or 1). Saved with projects and presets, and undoable */
+    WaveFrames getDrawnWave(int oscillator) const;
+    void setDrawnWave(int oscillator, const WaveFrames& wave);
+    /** Hear a wave while it is being drawn, without storing it */
+    void previewDrawnWave(int oscillator, const WaveFrames& wave);
+
     void loadPreset(int presetIndex);
     int getNumFactoryPresets() const;
     juce::String getFactoryPresetName(int index) const;
@@ -65,12 +71,20 @@ private:
         std::atomic<float>* source = nullptr;
         std::atomic<float>* destination = nullptr;
         std::atomic<float>* amount = nullptr;
+        std::atomic<float>* curve = nullptr;
     };
     std::array<ModSlotParams, (size_t) CrossModIDs::NUM_MOD_SLOTS> modSlots;
 
     void handleMidiMessage(const juce::MidiMessage& msg);
     void renderRange(juce::AudioBuffer<float>& buffer, int start, int end);
     void renderPart(juce::AudioBuffer<float>& buffer);
+
+    static juce::Identifier getWaveProperty(int oscillator) { return oscillator == 0 ? "osc1Wave" : "osc2Wave"; }
+    void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property) override;
+    void valueTreeRedirected(juce::ValueTree&) override;
+    void loadDrawnWave(int oscillator);
+    std::array<juce::String, 2> loadedWaves;
+    juce::CriticalSection waveLock;
 
     PresetManager presetManager;
     MidiLearnManager midiLearnManager;

@@ -11,6 +11,8 @@
 #include "../Source/CrossMod/Presets/FactoryPresets.h"
 #include "../Source/CrossMod/Presets/PresetManager.h"
 #include "../Source/CrossMod/MIDI/MidiLearnManager.h"
+#include "../Source/CrossMod/CrossModProcessor.h"
+#include "../Source/CrossMod/UI/CrossModKnob.h"
 
 static int g_testFailures = 0;
 
@@ -1401,8 +1403,188 @@ void testSustainPedalAndRepeatability()
     TEST_ASSERT(replayed < 0.0001f, "No old echoes when the delay is turned back on");
 }
 
+void testDrawnWaves()
+{
+    std::cout << "\n--- Testing Drawn Waves ---" << std::endl;
+    const WaveTable table(WaveFrames::getDefault());
+    TEST_ASSERT(table.getNumFrames() == 4, "Default wave has four frames");
+
+    float sineError = 0.0f;
+    for (int i = 0; i < 1000; ++i)
+        sineError = std::max(sineError, std::abs(table.read((float) i * 0.0123f, 0.0f, 0) * 1.0f - std::sin((float) i * 0.0123f) * table.read(1.5707963f, 0.0f, 0)));
+    TEST_ASSERT(sineError < 0.002f, "The sine frame reads back as a sine");
+
+    // No harmonic above half the sample rate at any pitch
+    bool bandlimited = true;
+    for (float cycles = 0.0002f; cycles < 0.49f; cycles *= 1.07f)
+    {
+        const int harmonics = 1024 >> WaveTable::getLevel(cycles);
+        bandlimited = bandlimited && (harmonics * cycles <= 0.5f || harmonics == 1);
+        bandlimited = bandlimited && (harmonics == 1024 || harmonics * cycles >= 0.124f); // and not duller than needed
+    }
+    TEST_ASSERT(bandlimited, "High notes use a bandwidth that does not alias");
+
+    const auto original = WaveFrames::getDefault();
+    const auto copy = WaveFrames::fromText(original.toText());
+    float difference = copy.frames.size() == original.frames.size() ? 0.0f : 1.0f;
+    for (size_t f = 0; f < copy.frames.size(); ++f)
+        for (size_t i = 0; i < (size_t) WaveFrames::size; ++i)
+            difference = std::max(difference, std::abs(copy.frames[f][i] - original.frames[f][i]));
+    TEST_ASSERT(difference < 1.0e-4f, "Waves survive saving");
+    TEST_ASSERT(WaveFrames::fromText("rubbish").frames.empty() && WaveFrames::fromText({}).frames.empty(), "Damaged saved waves are refused");
+
+    TEST_ASSERT(WaveFrames::fromSamples(std::vector<float>(600, 0.5f)).frames.size() == 1, "A short file is one cycle");
+    TEST_ASSERT(WaveFrames::fromSamples(std::vector<float>(2048 * 5, 0.5f)).frames.size() == 5, "A long file is a wavetable");
+    TEST_ASSERT(WaveFrames::fromSamples(std::vector<float>(2048 * 256, 0.5f)).frames.size() == 64, "Large wavetables are thinned to 64 frames");
+}
+
+static float setAndGet(CrossModProcessor& p, const juce::ParameterID& id, float value)
+{
+    auto* parameter = p.getAPVTS().getParameter(id.getParamID());
+    parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+    return p.getAPVTS().getRawParameterValue(id.getParamID())->load();
+}
+
+/** Plays MIDI from the first sample and returns the left channel */
+static std::vector<float> renderNotes(CrossModProcessor& p, const std::vector<juce::MidiMessage>& start, int blocks, int skip = 0)
+{
+    std::vector<float> result;
+    juce::AudioBuffer<float> buffer(2, 256);
+    for (int b = 0; b < blocks; ++b)
+    {
+        juce::MidiBuffer midi;
+        if (b == 0)
+            for (const auto& m : start) midi.addEvent(m, 0);
+        p.processBlock(buffer, midi);
+        if (b >= skip)
+            result.insert(result.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 256);
+    }
+    return result;
+}
+
+static double amountAt(const std::vector<float>& x, double frequency)
+{
+    double re = 0.0, im = 0.0;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double window = 0.5 - 0.5 * std::cos(6.283185307179586 * (double) i / (double) x.size());
+        re += window * x[i] * std::cos(6.283185307179586 * frequency * (double) i / 48000.0);
+        im += window * x[i] * std::sin(6.283185307179586 * frequency * (double) i / 48000.0);
+    }
+    return std::sqrt(re * re + im * im) / (double) x.size();
+}
+
+static void makePlainSine(CrossModProcessor& p)
+{
+    p.setPlayConfigDetails(0, 2, 48000.0, 256);
+    p.prepareToPlay(48000.0, 256);
+    for (auto* parameter : p.getParameters())
+        parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    setAndGet(p, CrossModIDs::osc1Waveform, 0.0f);
+    setAndGet(p, CrossModIDs::osc2Level, 0.0f);
+    setAndGet(p, CrossModIDs::subOscLevel, 0.0f);
+    setAndGet(p, CrossModIDs::crossMod1to2, 0.0f);
+    setAndGet(p, CrossModIDs::crossMod2to1, 0.0f);
+    setAndGet(p, CrossModIDs::voiceCrossMod, 0.0f);
+    setAndGet(p, CrossModIDs::filterCutoff, 20000.0f);
+    setAndGet(p, CrossModIDs::filterEnvAmt, 0.0f);
+    setAndGet(p, CrossModIDs::ampSustain, 1.0f);
+    setAndGet(p, CrossModIDs::vcaSaturation, 0.0f);
+    setAndGet(p, CrossModIDs::stereoWidth, 0.0f);
+}
+
+void testDrawnWavesInPlugin()
+{
+    std::cout << "\n--- Testing Drawn Waves, Matrix, MPE and Tuning in the Plugin ---" << std::endl;
+    CrossModProcessor p;
+    makePlainSine(p);
+    using M = juce::MidiMessage;
+    const M on = M::noteOn(1, 69, 1.0f), off = M::noteOff(1, 69);
+
+    // A drawn wave with only the 3rd harmonic
+    WaveFrames wave;
+    wave.frames.resize(1);
+    for (int i = 0; i < WaveFrames::size; ++i)
+        wave.frames[0][(size_t) i] = std::sin(6.2831853f * 3.0f * (float) i / (float) WaveFrames::size);
+    p.setDrawnWave(0, wave);
+    auto plain = renderNotes(p, { on }, 80, 20);
+    TEST_ASSERT(amountAt(plain, 440.0) > 20.0 * amountAt(plain, 1320.0), "The normal wave plays until the drawn one is switched on");
+    renderNotes(p, { off }, 300);
+    setAndGet(p, CrossModIDs::osc1Drawn, 1.0f);
+    auto drawn = renderNotes(p, { on }, 80, 20);
+    TEST_ASSERT(amountAt(drawn, 1320.0) > 20.0 * amountAt(drawn, 440.0), "The drawn wave is what is heard");
+    renderNotes(p, { off }, 300);
+
+    // Saved with the project, and undoable
+    juce::MemoryBlock saved;
+    p.getStateInformation(saved);
+    p.getUndoManager().beginNewTransaction();
+    p.setDrawnWave(0, WaveFrames::getDefault());
+    p.getUndoManager().undo();
+    TEST_ASSERT(p.getDrawnWave(0).frames.size() == 1, "Drawing can be undone");
+    {
+        CrossModProcessor second;
+        second.prepareToPlay(48000.0, 256);
+        second.setStateInformation(saved.getData(), (int) saved.getSize());
+        const auto again = renderNotes(second, { on }, 80, 20);
+        TEST_ASSERT(amountAt(again, 1320.0) > 20.0 * amountAt(again, 440.0), "A reopened project plays the drawn wave");
+    }
+
+    // Matrix: a dragged source fills the next free slot, also beyond the old eight
+    setAndGet(p, CrossModIDs::osc1Drawn, 0.0f);
+    for (int i = 0; i < 8; ++i)
+    {
+        setAndGet(p, CrossModIDs::modSlotSource(i), (float) ModSource::LFO1);
+        setAndGet(p, CrossModIDs::modSlotDest(i), (float) ModDestination::VCAPan);
+    }
+    TEST_ASSERT(addModRoute(p.getAPVTS(), ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The ninth route gets slot 9");
+    TEST_ASSERT(addModRoute(p.getAPVTS(), ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The same route is not added twice");
+    setAndGet(p, CrossModIDs::modSlotAmount(8), 0.5f); // 12 semitones at full wheel
+    auto wheel = renderNotes(p, { M::controllerEvent(1, 1, 127), on }, 80, 20);
+    TEST_ASSERT(amountAt(wheel, 880.0) > 20.0 * amountAt(wheel, 440.0), "Slot 9 modulates");
+    renderNotes(p, { off, M::controllerEvent(1, 1, 0) }, 300);
+    TEST_ASSERT(ParameterFactory::getModDestinationFor("filterCutoff") == ModDestination::FilterCutoff
+                    && ParameterFactory::getModDestinationFor("ampAttack") == ModDestination::None, "Knobs know their matrix destination");
+
+    ModMatrixSlot slot;
+    slot.curve = ModCurve::Exponential;
+    TEST_ASSERT(slot.shape(-0.5f) == -0.25f, "The exponential curve keeps the sign");
+    bool curvesMeet = true;
+    for (int c = 0; c < 5; ++c)
+    {
+        slot.curve = static_cast<ModCurve>(c);
+        curvesMeet = curvesMeet && slot.shape(0.0f) == 0.0f && std::abs(slot.shape(1.0f) - 1.0f) < 1.0e-6f && std::abs(slot.shape(-1.0f) + 1.0f) < 1.0e-6f;
+    }
+    TEST_ASSERT(curvesMeet, "All curves reach the same ends");
+
+    // MPE: a bend on one channel moves only that key
+    setAndGet(p, CrossModIDs::mpeOn, 1.0f);
+    setAndGet(p, CrossModIDs::mpeBendRange, 12.0f);
+    auto mpe = renderNotes(p, { M::pitchWheel(3, 16383), M::noteOn(2, 57, 1.0f), M::noteOn(3, 69, 1.0f) }, 80, 20);
+    TEST_ASSERT(amountAt(mpe, 220.0) > 0.01 && amountAt(mpe, 880.0) > 0.01 && amountAt(mpe, 440.0) < 0.1 * amountAt(mpe, 880.0), "MPE bends one key alone");
+    // Its channel is reused while it fades: the old key must not move
+    setAndGet(p, CrossModIDs::ampRelease, 2.0f);
+    auto reused = renderNotes(p, { M::noteOff(3, 69), M::pitchWheel(3, 8192), M::noteOn(3, 71, 1.0f) }, 60);
+    TEST_ASSERT(amountAt(reused, 880.0) > 5.0 * amountAt(reused, 440.0), "A fading key keeps its bend");
+    renderNotes(p, { M::noteOff(2, 57), M::noteOff(3, 71) }, 10);
+    setAndGet(p, CrossModIDs::mpeOn, 0.0f);
+    setAndGet(p, CrossModIDs::ampRelease, 0.05f);
+    renderNotes(p, { M::allNotesOff(1) }, 2500);
+
+    // Tuning, saved with the project
+    auto& tuning = p.getEngine().getTuning();
+    TEST_ASSERT(tuning.setScale("Quarter tones\n24\n" + NoteTuning::getEqualScale(24).fromFirstOccurrenceOf("\n24\n", false, false), "24").isEmpty(), "A Scala scale loads");
+    auto quarter = renderNotes(p, { M::noteOn(1, 71, 1.0f) }, 80, 20); // two quarter tones above A
+    TEST_ASSERT(amountAt(quarter, 466.164) > 10.0 * amountAt(quarter, 493.883), "Notes follow the scale");
+    p.getStateInformation(saved);
+    CrossModProcessor third;
+    third.setStateInformation(saved.getData(), (int) saved.getSize());
+    TEST_ASSERT(third.getEngine().getTuning().getName() == "24", "The tuning is saved with the project");
+}
+
 int main()
 {
+    const juce::ScopedJuceInitialiser_GUI juceLibrary;
     std::cout << "========================================\n";
     std::cout << "Running CrossMod Synthesizer Unit Tests\n";
     std::cout << "========================================\n";
@@ -1420,6 +1602,8 @@ int main()
     testPresetManager();
     testBpmSync();
     testDualAndPolyGlide();
+    testDrawnWaves();
+    testDrawnWavesInPlugin();
     testStereoSeparationAndWidth();
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();
