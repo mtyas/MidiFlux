@@ -55,6 +55,61 @@ void MidiChainProcessor::panic(juce::MidiBuffer& outBuffer)
     }
 }
 
+void MidiChainProcessor::rackChanged()
+{
+    releaseHeldNotes();
+
+    // Every block keeps its slot; new ones take the first that is free
+    std::bitset<ChainAutomation::NumSlots> taken;
+    for (auto& block : blocks)
+    {
+        const int slot = block->getAutomationSlot();
+        if (slot >= 0 && slot < ChainAutomation::NumSlots && !taken[static_cast<size_t>(slot)])
+            taken.set(static_cast<size_t>(slot));
+        else
+            block->setAutomationSlot(-1);
+    }
+    for (auto& block : blocks)
+    {
+        for (int slot = 0; block->getAutomationSlot() < 0 && slot < ChainAutomation::NumSlots; ++slot)
+        {
+            if (taken[static_cast<size_t>(slot)])
+                continue;
+            taken.set(static_cast<size_t>(slot));
+            block->setAutomationSlot(slot);
+        }
+    }
+
+    if (automation != nullptr)
+        automation->rackChanged(*this);
+}
+
+MidiBlock* MidiChainProcessor::findBlockInSlot(int slot) const noexcept
+{
+    for (const auto& block : blocks)
+        if (block->getAutomationSlot() == slot)
+            return block.get();
+    return nullptr;
+}
+
+void MidiChainProcessor::setAutomation(ChainAutomation* newAutomation)
+{
+    std::lock_guard<std::recursive_mutex> lock(chainMutex);
+    automation = newAutomation;
+    if (automation != nullptr)
+        automation->rackChanged(*this);
+}
+
+void MidiChainProcessor::serviceAutomation()
+{
+    std::lock_guard<std::recursive_mutex> lock(chainMutex);
+    if (automation != nullptr)
+    {
+        automation->applyHostChanges(*this);
+        automation->findOtherChanges(*this);
+    }
+}
+
 void MidiChainProcessor::pushActivityEvent(int note, uint8_t vel, bool isNoteOn, bool isOutput)
 {
     int w = activityWritePos.load(std::memory_order_relaxed);
@@ -139,6 +194,10 @@ void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext 
         midiBuffer.clear();
         return;
     }
+
+    if (automation != nullptr)
+        automation->applyHostChanges(*this);
+    const juce::ScopeGuard reportChanges { [this] { if (automation != nullptr) automation->findOtherChanges(*this); } };
 
     if (!deferredInput.isEmpty())
     {
@@ -275,7 +334,7 @@ void MidiChainProcessor::addBlock(const juce::String& typeId)
     {
         std::lock_guard<std::recursive_mutex> lock(chainMutex);
         blocks.push_back(std::move(newBlock));
-        releaseHeldNotes();
+        rackChanged();
     }
 
     if (onChainModified)
@@ -295,7 +354,7 @@ void MidiChainProcessor::insertBlock(int index, const juce::String& typeId)
         index = juce::jlimit(0, static_cast<int>(blocks.size()), index);
         blocks.insert(blocks.begin() + index, std::move(newBlock));
         midiLearnManager.remapBlockInserted(index);
-        releaseHeldNotes();
+        rackChanged();
     }
 
     if (onChainModified)
@@ -310,7 +369,7 @@ void MidiChainProcessor::removeBlock(int index)
         {
             blocks.erase(blocks.begin() + index);
             midiLearnManager.remapBlockRemoved(index);
-            releaseHeldNotes();
+            rackChanged();
         }
     }
 
@@ -329,7 +388,7 @@ void MidiChainProcessor::moveBlock(int fromIndex, int toIndex)
             blocks.erase(blocks.begin() + fromIndex);
             blocks.insert(blocks.begin() + toIndex, std::move(moved));
             midiLearnManager.remapBlockMoved(fromIndex, toIndex);
-            releaseHeldNotes();
+            rackChanged();
         }
     }
 
@@ -342,7 +401,7 @@ void MidiChainProcessor::clearAllBlocks()
     {
         std::lock_guard<std::recursive_mutex> lock(chainMutex);
         blocks.clear();
-        releaseHeldNotes();
+        rackChanged();
     }
 
     if (onChainModified)
@@ -358,7 +417,6 @@ void MidiChainProcessor::randomizeRack(bool randomizeModules)
 {
     {
         std::lock_guard<std::recursive_mutex> lock(chainMutex);
-        releaseHeldNotes();
         FastRandom rng;
 
         if (randomizeModules)
@@ -402,6 +460,7 @@ void MidiChainProcessor::randomizeRack(bool randomizeModules)
                     block->randomize();
             }
         }
+        rackChanged();
     }
 
     if (onChainModified)
@@ -479,7 +538,7 @@ void MidiChainProcessor::setState(const juce::ValueTree& vt)
             {
                 std::lock_guard<std::recursive_mutex> lock(chainMutex);
                 blocks = std::move(newBlocks);
-                releaseHeldNotes();
+                rackChanged();
             }
         }
     }

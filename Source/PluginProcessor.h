@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <clap-juce-extensions/clap-juce-extensions.h>
 #include "Engine/MidiChainProcessor.h"
+#include "Engine/HostParameters.h"
 #include <mutex>
 
 namespace MidiFlux
@@ -31,6 +32,7 @@ public:
     bool producesMidi() const override;
     bool isMidiEffect() const override;
     double getTailLengthSeconds() const override;
+    juce::AudioProcessorParameter* getBypassParameter() const override { return hostParameters.getBypassParameter(); }
 
     int getNumPrograms() override;
     int getCurrentProgram() override;
@@ -50,6 +52,7 @@ public:
 
 private:
     MidiChainProcessor chain;
+    HostParameters hostParameters{ *this, chain };
 
     // Lock-free / mutex queue for UI virtual keyboard notes
     std::mutex virtualMidiMutex;

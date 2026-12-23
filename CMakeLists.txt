@@ -76,6 +76,8 @@ target_sources(MidiFlux PRIVATE
     # Engine
     Source/Engine/MidiChainProcessor.h
     Source/Engine/MidiChainProcessor.cpp
+    Source/Engine/HostParameters.h
+    Source/Engine/HostParameters.cpp
     Source/Engine/MidiLearnManager.h
     Source/Engine/MidiLearnManager.cpp
     Source/Engine/PresetManager.h

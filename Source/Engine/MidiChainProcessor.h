@@ -23,6 +23,31 @@ struct MidiActivityEvent
     bool isOutput;
 };
 
+class MidiChainProcessor;
+
+/** Connects the rack to the host's automation. See HostParameters */
+class ChainAutomation
+{
+public:
+    static constexpr int NumSlots = 12;
+
+    // Controls of a slot: three switches, then the module's own parameters
+    enum Control { OnSwitch, SoloSwitch, ParallelSwitch, FirstModuleControl };
+    static constexpr int MaxModuleControls = 12;
+    static constexpr int NumControls = FirstModuleControl + MaxModuleControls;
+
+    virtual ~ChainAutomation() = default;
+
+    // Called with the chain locked; the first two from the audio thread
+    virtual void applyHostChanges(MidiChainProcessor& chain) noexcept = 0;
+    virtual void findOtherChanges(MidiChainProcessor& chain) noexcept = 0;
+    virtual void rackChanged(MidiChainProcessor& chain) = 0;
+
+    // Called from the window
+    virtual void setGestureActive(int slot, int control, bool isActive) = 0;
+    virtual juce::String getParameterName(int slot, int control) const = 0;
+};
+
 class MidiChainProcessor
 {
 public:
@@ -72,6 +97,14 @@ public:
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
     const MidiLearnManager& getMidiLearnManager() const { return midiLearnManager; }
 
+    // Host automation
+    void setAutomation(ChainAutomation* newAutomation);
+    ChainAutomation* getAutomation() const noexcept { return automation; }
+    /** Moves changes between host and rack while no audio is running */
+    void serviceAutomation();
+    /** Only valid while the chain is locked */
+    MidiBlock* findBlockInSlot(int slot) const noexcept;
+
     // Serialization to ValueTree
     juce::ValueTree getState() const;
     void setState(const juce::ValueTree& vt);
@@ -87,6 +120,10 @@ private:
     std::vector<std::unique_ptr<MidiBlock>> blocks;
 
     MidiLearnManager midiLearnManager;
+    ChainAutomation* automation = nullptr;
+
+    /** Call with the chain locked after adding, removing, moving or replacing blocks */
+    void rackChanged();
 
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;

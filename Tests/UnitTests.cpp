@@ -11,6 +11,7 @@
 #include "../Source/Engine/MidiChainProcessor.h"
 #include "../Source/Engine/PresetManager.h"
 #include "../Source/Engine/UndoHistoryManager.h"
+#include "../Source/PluginProcessor.h"
 
 using namespace MidiFlux;
 
@@ -1030,20 +1031,45 @@ void testMenusMatchWhatIsPlayed()
         BlockContext ctx;
         ctx.numSamples = 512;
         int notes = 0;
-        for (int b = 0; b < 400; ++b)
+        for (int b = 0; b < 2400; ++b)
         {
             juce::MidiBuffer midi;
-            if (b == 1)
+            // Several long presses, because some presets drop notes at random
+            if (b % 400 == 1)
                 midi.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0);
+            if (b % 400 == 380)
+                midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
             chain.processMidi(midi, ctx);
             for (const auto meta : midi)
                 notes += meta.getMessage().isNoteOn() ? 1 : 0;
             ctx.ppqPosition += 512.0 / 44100.0 * 2.0;
         }
-        std::cout << "  - " << preset.name << ": " << notes << " notes from one held key" << std::endl;
+        std::cout << "  - " << preset.name << ": " << notes << " notes from 6 key presses" << std::endl;
         assert(notes > 0);
     }
     std::cout << "  -> Menus and presets match!" << std::endl;
+}
+
+void testControlTextMatchesValue()
+{
+    std::cout << "[TEST] Control text and typed values..." << std::endl;
+    for (const auto& type : MidiBlockFactory::getCatalog())
+    {
+        auto block = MidiBlockFactory::createBlock(type.typeId);
+        for (int i = 0; i < block->getNumParameters(); ++i)
+        {
+            const auto& def = block->getParameterDef(i);
+            if (!def.options.empty())
+                continue;
+            for (float v : { def.minValue, def.defaultValue, def.maxValue })
+                assert(std::abs(def.fromText(def.toText(v)) - v) < 0.0051f);
+        }
+    }
+    const ParameterDefinition gate { "g", "Gate", 0.0f, 1.0f, 0.8f, 0.01f, "%", {} };
+    assert(gate.toText(0.8f) == "80 %");
+    assert(gate.toText(0.0f) == "0 %");
+    assert(std::abs(gate.fromText("35") - 0.35f) < 1.0e-5f);
+    std::cout << "  -> Percentages read as percentages!" << std::endl;
 }
 
 void testNoStuckNotesWhenRackChanges()
@@ -1185,6 +1211,188 @@ void testEveryBlockUnderStress()
     std::cout << "  -> All blocks pass!" << std::endl;
 }
 
+//==============================================================================
+/** What a host would see: values, names and gestures reported by the plugin */
+struct FakeHost : juce::AudioProcessorListener
+{
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int index, float value) override { edits.push_back({ index, value }); }
+    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& d) override { nameChanges += d.parameterInfoChanged ? 1 : 0; }
+    void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int) override { ++begins; }
+    void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int) override { ++ends; }
+    void clear() { edits.clear(); nameChanges = begins = ends = 0; }
+
+    std::vector<std::pair<int, float>> edits;
+    int nameChanges = 0, begins = 0, ends = 0;
+};
+
+void testHostAutomation()
+{
+    std::cout << "[TEST] Host Automation..." << std::endl;
+    const juce::ScopedJuceInitialiser_GUI juceRuntime;
+
+    MidiFluxAudioProcessor plugin;
+    auto& chain = plugin.getChain();
+    auto* timer = dynamic_cast<HostParameters*>(chain.getAutomation());
+    assert(timer != nullptr);
+    plugin.setPlayConfigDetails(2, 2, 44100.0, 256);
+    plugin.prepareToPlay(44100.0, 256);
+    chain.clearAllBlocks();
+    chain.addBlock("transpose");
+    chain.addBlock("filter");
+
+    auto param = [&](const juce::String& id)
+    {
+        for (auto* p : plugin.getParameters())
+            if (dynamic_cast<juce::HostedAudioProcessorParameter*>(p)->getParameterID() == id)
+                return p;
+        assert(false);
+        return plugin.getParameters()[0];
+    };
+
+    // The list never changes length, and IDs are unique
+    const int numParams = plugin.getParameters().size();
+    std::set<juce::String> ids;
+    for (auto* p : plugin.getParameters())
+        ids.insert(dynamic_cast<juce::HostedAudioProcessorParameter*>(p)->getParameterID());
+    assert(static_cast<int>(ids.size()) == numParams);
+
+    juce::AudioBuffer<float> audio(2, 256);
+    juce::MidiBuffer midi;
+    auto process = [&] { plugin.processBlock(audio, midi); };
+
+    FakeHost host;
+    plugin.addListener(&host);
+    process();
+    timer->timerCallback();
+    host.clear();
+
+    // Host automation reaches every kind of control, and isn't echoed back
+    auto* transpose = chain.getBlock(0);
+    int moved = 0;
+    for (int i = 0; i < transpose->getNumParameters(); ++i)
+    {
+        const auto& def = transpose->getParameterDef(i);
+        auto* p = param("slot1_p" + juce::String(i + 1));
+        assert(p->getName(100) == "Slot 1 " + transpose->getDisplayName() + ": " + def.name);
+        for (const float v : { 0.0f, 0.37f, 1.0f })
+        {
+            p->setValueNotifyingHost(v);
+            process();
+            float expected = def.minValue + v * (def.maxValue - def.minValue);
+            if (def.step > 0.0f)
+                expected = def.minValue + std::round((expected - def.minValue) / def.step) * def.step;
+            assert(std::abs(transpose->getParameterValue(i) - expected) < 1.0e-3f);
+            assert(p->getValue() == (expected - def.minValue) / (def.maxValue - def.minValue));
+            assert(std::abs(p->getValueForText(p->getText(v, 100)) * (def.maxValue - def.minValue)
+                            - (expected - def.minValue)) < 0.02f);
+            ++moved;
+        }
+    }
+    param("slot1_on")->setValue(0.0f);
+    param("slot1_solo")->setValue(1.0f);
+    param("slot1_parallel")->setValue(1.0f);
+    param("root_key")->setValue(7.0f / 11.0f);
+    param("scale")->setValue(1.0f);
+    param("scale_sequence")->setValue(1.0f);
+    process();
+    assert(transpose->isBypassed() && transpose->isSoloed() && transpose->getRoutingMode() == RoutingMode::Parallel);
+    assert(chain.getGlobalRootKey() == 7 && chain.getGlobalScaleType() == NumScales - 1);
+    assert(chain.getScaleProgression().isEnabled());
+    host.clear();
+    timer->timerCallback();
+    assert(host.edits.empty());
+    std::cout << "  -> " << moved << " automated values arrive exactly and are not echoed" << std::endl;
+
+    // A change made in the window is reported once, inside a gesture
+    chain.getBlock(1)->setParameterValue(0, chain.getBlock(1)->getParameterDef(0).maxValue);
+    process();
+    timer->timerCallback();
+    assert(host.edits.size() == 1 && host.edits[0].second == 1.0f && host.begins == 1 && host.ends == 1);
+    host.clear();
+
+    // While a knob is held there is one gesture, however far it moves
+    timer->setGestureActive(1, ChainAutomation::FirstModuleControl, true);
+    for (const float v : { 0.0f, 1.0f, 0.0f })
+    {
+        const auto& def = chain.getBlock(1)->getParameterDef(0);
+        chain.getBlock(1)->setParameterValue(0, def.minValue + v * (def.maxValue - def.minValue));
+        process();
+        timer->timerCallback();
+    }
+    timer->setGestureActive(1, ChainAutomation::FirstModuleControl, false);
+    assert(host.edits.size() == 3 && host.begins == 1 && host.ends == 1);
+    host.clear();
+
+    // Automation follows a module when it moves, and the freed slot goes to the next one added
+    chain.moveBlock(0, 1);
+    timer->timerCallback();
+    assert(host.nameChanges == 1 && host.edits.empty());
+    param("slot1_on")->setValue(1.0f);
+    process();
+    assert(chain.getBlock(1) == transpose && !transpose->isBypassed());
+
+    param("slot1_p1")->setValue(0.25f); // still waiting when its module goes
+    chain.removeBlock(1);
+    assert(param("slot1_p1")->getName(100).endsWith("(unused)"));
+    chain.addBlock("arpeggiator");
+    const float before = chain.getBlock(1)->getParameterValue(0);
+    process();
+    assert(chain.getBlock(1)->getParameterValue(0) == before);
+    assert(param("slot1_p1")->getName(100).startsWith("Slot 1 Arpeggiator"));
+    assert(plugin.getParameters().size() == numParams);
+
+    // With no audio running, changes still go both ways
+    param("root_key")->setValue(1.0f);
+    timer->timerCallback();
+    timer->timerCallback();
+    assert(chain.getGlobalRootKey() == 11);
+
+    // Projects keep slots, solo and automated values, and loading one isn't reported as edits
+    chain.getBlock(0)->setSoloed(true);
+    juce::MemoryBlock state;
+    plugin.getStateInformation(state);
+    MidiFluxAudioProcessor reopened;
+    FakeHost otherHost;
+    reopened.addListener(&otherHost);
+    reopened.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    dynamic_cast<HostParameters*>(reopened.getChain().getAutomation())->timerCallback();
+    assert(otherHost.edits.empty());
+    assert(reopened.getChain().getBlock(0)->isSoloed());
+    assert(reopened.getChain().getBlock(0)->getAutomationSlot() == 1);
+    assert(reopened.getChain().getBlock(1)->getAutomationSlot() == 0);
+    for (int i = 0; i < numParams; ++i)
+        assert(reopened.getParameters()[i]->getName(100) == plugin.getParameters()[i]->getName(100)
+               && reopened.getParameters()[i]->getCurrentValueAsText() == plugin.getParameters()[i]->getCurrentValueAsText());
+
+    // Every module type fits, and more modules than slots is fine
+    chain.clearAllBlocks();
+    for (const auto& info : MidiBlockFactory::getCatalog())
+        chain.addBlock(info.typeId);
+    for (int i = 0; i < chain.getNumBlocks(); ++i)
+    {
+        assert(chain.getBlock(i)->getNumParameters() <= ChainAutomation::MaxModuleControls);
+        assert(chain.getBlock(i)->getAutomationSlot() == (i < ChainAutomation::NumSlots ? i : -1));
+    }
+    auto* bypass = plugin.getBypassParameter();
+    bypass->setValue(1.0f);
+
+    // The audio thread moves all of this without allocating
+    int allocations = 0;
+    for (int pass = 0; pass < 50; ++pass)
+    {
+        const AllocationCounter counter;
+        for (auto* p : plugin.getParameters())
+            p->setValue(static_cast<float>(pass % 7) / 6.0f);
+        process();
+        allocations += pass > 0 ? counter.count() : 0; // the first pass sizes this test's own MIDI buffer
+        midi.clear();
+    }
+    std::cout << "  -> " << allocations << " allocations while automating every parameter" << std::endl;
+    assert(allocations == 0);
+    plugin.removeListener(&host);
+    std::cout << "  -> Host automation tests PASS!" << std::endl;
+}
+
 int main()
 {
     std::cout << "========================================" << std::endl;
@@ -1217,10 +1425,12 @@ int main()
     testRoutingAndDelayDecayAndQuarterBar();
 
     testMenusMatchWhatIsPlayed();
+    testControlTextMatchesValue();
     testNoStuckNotesWhenRackChanges();
     testEveryBlockUnderStress();
+    testHostAutomation();
 
-    std::cout << "\n>>> ALL 16 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
+    std::cout << "\n>>> ALL 18 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
     userDataFolder().deleteRecursively();
     return 0;
 }

@@ -8,7 +8,7 @@
 namespace MidiFlux
 {
 
-class HeaderComponent : public juce::Component
+class HeaderComponent : public juce::Component, private juce::Timer
 {
 public:
     HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& history);
@@ -27,6 +27,9 @@ public:
     std::function<void()> onRackNeedsRefresh;
 
 private:
+    /** Follows changes made by host automation and MIDI learn */
+    void timerCallback() override;
+
     MidiChainProcessor& chainProcessor;
     UndoHistoryManager& undoHistory;
 

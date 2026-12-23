@@ -95,6 +95,18 @@ jobs:
           find "${{ matrix.build_dir }}/MidiFlux_artefacts" -type f -name "MidiFlux.clap" -exec cp {} artifacts-windows/ \; 2>/dev/null || true
           find "${{ matrix.build_dir }}/MidiFlux_artefacts" -type f -name "MidiFlux.exe" -exec cp {} artifacts-windows/ \; 2>/dev/null || true
 
+      - name: Sign for local use (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Ad-hoc signature over each whole bundle (free, not notarised). Without it the bundles leave the
+          # build unsigned or with a broken signature, which macOS reports as "damaged"
+          find build -path '*_artefacts*' \( -name '*.vst3' -o -name '*.clap' -o -name '*.component' -o -name '*.app' \) -prune -print0 |
+            while IFS= read -r -d '' b; do
+              codesign --force --deep --sign - "$b"
+              codesign --verify --strict "$b"
+            done
+
       - name: Stage Artifacts (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -114,11 +126,18 @@ jobs:
           find "${{ matrix.build_dir }}/MidiFlux_artefacts" -type d -name "MidiFlux.clap" -exec cp -R {} artifacts-linux/ \; 2>/dev/null || true
           find "${{ matrix.build_dir }}/MidiFlux_artefacts" -type f -name "MidiFlux" -exec cp {} artifacts-linux/ \; 2>/dev/null || true
 
+      # GitHub drops the executable permission of loose files, so the apps would not start. A zip keeps it
+      - name: Zip (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          dir=artifacts-macos; [ "$RUNNER_OS" = "Linux" ] && dir=artifacts-linux
+          mkdir -p packaged
+          (cd "$dir" && zip -qry "../packaged/${{ matrix.artifact_name }}.zip" .)
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
           path: |
             artifacts-windows
-            artifacts-macos
-            artifacts-linux
+            packaged

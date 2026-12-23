@@ -15,7 +15,7 @@ TransientSplitProcessor::TransientSplitProcessor()
 
 TransientSplitProcessor::~TransientSplitProcessor()
 {
-    cancelPendingUpdate();
+    stopTimer();
 }
 
 void TransientSplitProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -23,6 +23,7 @@ void TransientSplitProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     engine.prepare(sampleRate, samplesPerBlock);
     updateEngineParameters();
     setLatencySamples(engine.getLookaheadSamples());
+    startTimerHz(20);
 }
 
 void TransientSplitProcessor::releaseResources()
@@ -335,15 +336,15 @@ void TransientSplitProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                        aux2Part.getNumChannels() > 0 ? &aux2Part : nullptr,
                        aux3Part.getNumChannels() > 0 ? &aux3Part : nullptr);
     }
-
-    // Changing the lookahead changes the delay the host has to compensate for
-    if (engine.getLookaheadSamples() != getLatencySamples())
-        triggerAsyncUpdate();
 }
 
-void TransientSplitProcessor::handleAsyncUpdate()
+void TransientSplitProcessor::timerCallback()
 {
-    setLatencySamples(engine.getLookaheadSamples());
+    // Changing the lookahead changes the delay the host has to compensate for. Checked here because telling
+    // the host from the audio thread would allocate memory there
+    const int lookahead = engine.getLookaheadSamples();
+    if (lookahead != getLatencySamples())
+        setLatencySamples(lookahead);
 }
 
 juce::AudioProcessorEditor* TransientSplitProcessor::createEditor()

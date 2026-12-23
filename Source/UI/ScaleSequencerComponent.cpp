@@ -451,6 +451,13 @@ void ScaleSequencerComponent::timerCallback()
     auto pb = chainProcessor.getLastPlaybackState();
     auto& prog = chainProcessor.getScaleProgression();
 
+    // Host automation and MIDI learn can switch this too
+    if (enableToggle.getToggleState() != prog.isEnabled())
+    {
+        enableToggle.setToggleState(prog.isEnabled(), juce::dontSendNotification);
+        enableToggle.setButtonText(prog.isEnabled() ? "SEQ ON" : "SEQ OFF");
+    }
+
     if (prog.isEnabled() && pb.isPlaying)
     {
         // Update active card indicators

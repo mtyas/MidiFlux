@@ -58,6 +58,14 @@ private:
     };
     std::vector<ParamControl> controls;
 
+    /** The rack can be replaced (undo, a host loading its project) moments before this card is rebuilt */
+    bool isBlockAlive() const { return block != nullptr && chainProcessor.getBlock(blockIndex) == block; }
+    void refreshPowerButton();
+    void setGestureActive(int paramIndex, bool isActive);
+
+    int automationSlot = -1;
+    int gestureParam = -1;
+
     void showMidiLearnMenu(const juce::String& paramID, juce::Component* targetComp);
 };
 

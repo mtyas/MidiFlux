@@ -8,7 +8,7 @@
 #include "Presets/PresetManager.h"
 
 class TransientSplitProcessor : public juce::AudioProcessor,
-                                private juce::AsyncUpdater
+                                private juce::Timer
 {
 public:
     TransientSplitProcessor();
@@ -49,7 +49,7 @@ private:
     using RawValue = OmniSplitRawParams::Value;
 
     void updateEngineParameters();
-    void handleAsyncUpdate() override;
+    void timerCallback() override;
 
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;

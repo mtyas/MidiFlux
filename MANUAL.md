@@ -14,6 +14,7 @@
    - 4.3 [Series vs. Parallel Routing](#43-series-vs-parallel-routing)
    - 4.4 [Solo, Bypass & Clean Release Logic](#44-solo-bypass--clean-release-logic)
    - 4.5 [DAW Transport & Sync Status](#45-daw-transport--sync-status)
+   - 4.6 [Host Automation](#46-host-automation)
 5. [Scale Progression Sequencer](#5-scale-progression-sequencer)
    - 5.1 [Timeline & Block Editor](#51-timeline--block-editor)
    - 5.2 [DAW Song Synchronization](#52-daw-song-synchronization)
@@ -135,10 +136,18 @@ Each module can be independently switched between two routing topologies:
 A major problem in modular MIDI processors is "stuck notes" occurring when a module is bypassed while notes are actively playing. MidiFlux solves this with **Intelligent Bypass Flushing**:
 - When any block is bypassed (or de-soloed), MidiFlux automatically interrogates the block's internal active note registry and dispatches matching `Note Off` messages immediately into the stream.
 - Deactivating an Arpeggiator, Chord Generator, or Delay module will never leave a synth sounding indefinitely.
+- **Solo**: right-click a module's power button and choose **Solo This Module**. The button turns amber and shows `SOL`; modules that aren't soloed are skipped. Solo is saved with your project.
 
 ### 4.5 DAW Transport & Sync Status
 Modules that rely on rhythmic timing (such as Euclidean rhythms or Beat-synced LFOs) display an ambient notice when the DAW transport is halted:
 - An unobtrusive message `Requires DAW Playhead` is shown when host playback is stopped, indicating that starting playback will engage full beat synchronization.
+
+### 4.6 Host Automation
+Your DAW can automate the rack:
+- **Global**: Bypass, Root Key, Scale and Scale Sequence on/off.
+- **Modules**: the first 12 modules each get an automation slot with On, Solo, Routing and all of the module's own controls. The names in your DAW follow the module, for example `Slot 2 Arpeggiator: Rate`.
+- **Which slot is it?** Right-click a control: the menu shows its name in the DAW's automation list.
+- **Moving modules** keeps their slot, so automation moves with them. Removing a module frees its slot, and the next module you add takes the first free one.
 
 ---
 

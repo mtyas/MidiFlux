@@ -132,6 +132,15 @@ HeaderComponent::HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& 
             onPanicTriggered();
     };
     addAndMakeVisible(panicBtn);
+
+    startTimerHz(15);
+}
+
+void HeaderComponent::timerCallback()
+{
+    if (!rootKeyBox.isPopupActive() && !scaleTypeBox.isPopupActive())
+        syncScaleBoxes();
+    bypassBtn.setToggleState(chainProcessor.isMasterBypassed(), juce::dontSendNotification);
 }
 
 HeaderComponent::~HeaderComponent()

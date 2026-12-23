@@ -12,6 +12,7 @@ MidiFluxAudioProcessor::MidiFluxAudioProcessor()
 {
     // Load default factory preset: Generative Ambient Arp
     PresetManager::applyPreset(chain, 0);
+    hostParameters.hostHasLoadedState();
 }
 
 MidiFluxAudioProcessor::~MidiFluxAudioProcessor()
@@ -135,6 +136,7 @@ juce::AudioProcessorEditor* MidiFluxAudioProcessor::createEditor()
 
 void MidiFluxAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    hostParameters.applyWaitingChanges();
     auto vt = chain.getState();
     std::unique_ptr<juce::XmlElement> xml(vt.createXml());
     if (xml != nullptr)
@@ -150,6 +152,7 @@ void MidiFluxAudioProcessor::setStateInformation(const void* data, int sizeInByt
         if (vt.isValid())
         {
             chain.setState(vt);
+            hostParameters.hostHasLoadedState();
         }
     }
 }
