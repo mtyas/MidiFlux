@@ -2,10 +2,10 @@
 
 #include <cmath>
 #include <algorithm>
-#include <cstdlib>
 #include "Envelope.h"
 #include "VintageFilter.h"
 #include "ModMatrix.h"
+#include "ModRandom.h"
 #include "../Parameters/ParameterIDs.h"
 
 class CrossModVoice
@@ -21,6 +21,7 @@ public:
         modEnv.setSampleRate(sampleRate);
         filterL.setSampleRate(sampleRate);
         filterR.setSampleRate(sampleRate);
+        invalidateCaches();
         reset();
     }
 
@@ -47,6 +48,8 @@ public:
         interVoiceRingInput = 0.0f;
     }
 
+    void setSeed(uint32_t seed) noexcept { random.seed(seed); }
+
     void setInitialPhase(float p1, float p2, float subP = 0.0f)
     {
         phase1 = p1;
@@ -64,7 +67,7 @@ public:
             filterEnv.noteOn(velocity);
             modEnv.noteOn(velocity);
             // Generate per-note random S&H value (-1 to +1)
-            randomSH = ((float)std::rand() / (float)RAND_MAX) * 2.0f - 1.0f;
+            randomSH = random.nextBipolar();
         }
 
         // Set starting pitch for Osc 1
@@ -228,10 +231,9 @@ public:
         float effGlide1 = std::clamp(glideTime1Base + offsets.osc1Glide, 0.0f, 2.5f);
         if (effGlide1 > 0.0005f)
         {
-            float glideSamples1 = effGlide1 * (float)sampleRate;
-            float glideRate1 = 1.0f - std::exp(-1.0f / (glideSamples1 * 0.2f));
             if (std::abs(targetMidiNote - currentMidiNote1) > 0.001f)
-                currentMidiNote1 += glideRate1 * (targetMidiNote - currentMidiNote1);
+                currentMidiNote1 += glideRate1.get(effGlide1, [this](float seconds) { return 1.0f - std::exp(-1.0f / (seconds * (float)sampleRate * 0.2f)); })
+                                    * (targetMidiNote - currentMidiNote1);
             else
                 currentMidiNote1 = targetMidiNote;
         }
@@ -243,10 +245,9 @@ public:
         float effGlide2 = std::clamp(glideTime2Base + offsets.osc2Glide, 0.0f, 2.5f);
         if (effGlide2 > 0.0005f)
         {
-            float glideSamples2 = effGlide2 * (float)sampleRate;
-            float glideRate2 = 1.0f - std::exp(-1.0f / (glideSamples2 * 0.2f));
             if (std::abs(targetMidiNote - currentMidiNote2) > 0.001f)
-                currentMidiNote2 += glideRate2 * (targetMidiNote - currentMidiNote2);
+                currentMidiNote2 += glideRate2.get(effGlide2, [this](float seconds) { return 1.0f - std::exp(-1.0f / (seconds * (float)sampleRate * 0.2f)); })
+                                    * (targetMidiNote - currentMidiNote2);
             else
                 currentMidiNote2 = targetMidiNote;
         }
@@ -267,8 +268,8 @@ public:
         float semi2 = currentMidiNote2 + (float)osc2Coarse + (osc2Fine * 0.01f)
                       + pitchBendSemitones + offsets.osc2PitchSemis;
 
-        float freq1 = 440.0f * std::exp2((semi1 - 69.0f) * 0.08333333333f);
-        float freq2 = 440.0f * std::exp2((semi2 - 69.0f) * 0.08333333333f);
+        float freq1 = pitch1.get(semi1, noteToHz);
+        float freq2 = pitch2.get(semi2, noteToHz);
         freq1 = std::clamp(freq1, 5.0f, 20000.0f);
         freq2 = std::clamp(freq2, 5.0f, 20000.0f);
 
@@ -280,7 +281,7 @@ public:
 
         // Sub Oscillator generation (isolated from cross-mod path)
         float subSemi = currentMidiNote1 - (subOscOctave == SubOscOctave::OctaveMinus1 ? 12.0f : 24.0f) + pitchBendSemitones;
-        float subFreq = 440.0f * std::exp2((subSemi - 69.0f) * 0.08333333333f);
+        float subFreq = subPitch.get(subSemi, noteToHz);
         subFreq = std::clamp(subFreq, 2.0f, 20000.0f);
         float subPhaseInc = (twoPi * subFreq) / (float)sampleRate;
         float subDt = subFreq / (float)sampleRate;
@@ -311,8 +312,8 @@ public:
                 {
                     float expTerm1 = std::clamp((k2to1 * lastOsc2Out + kInterVoice * boundedCoupling) * 0.35f, -6.0f, 6.0f);
                     float expTerm2 = std::clamp((k1to2 * lastOsc1Out) * 0.35f, -6.0f, 6.0f);
-                    float modFreq1 = freq1 * std::exp2(expTerm1 * 1.44269504f); // 2^expTerm
-                    float modFreq2 = freq2 * std::exp2(expTerm2 * 1.44269504f);
+                    float modFreq1 = (expTerm1 == 0.0f) ? freq1 : freq1 * std::exp2(expTerm1 * 1.44269504f); // 2^expTerm
+                    float modFreq2 = (expTerm2 == 0.0f) ? freq2 : freq2 * std::exp2(expTerm2 * 1.44269504f);
                     modFreq1 = std::clamp(modFreq1, 0.1f, (float)(sampleRate * 0.48));
                     modFreq2 = std::clamp(modFreq2, 0.1f, (float)(sampleRate * 0.48));
 
@@ -429,10 +430,14 @@ public:
         float angle1 = (1.0f - effectiveWidth) * 0.7853981633974483f; // when w=0 -> pi/4 (center), when w=1 -> 0 (hard L)
         float angle2 = (1.0f + effectiveWidth) * 0.7853981633974483f; // when w=0 -> pi/4 (center), when w=1 -> pi/2 (hard R)
 
-        float osc1L = std::cos(angle1);
-        float osc1R = std::sin(angle1);
-        float osc2L = std::cos(angle2);
-        float osc2R = std::sin(angle2);
+        if (effectiveWidth != cachedWidth)
+        {
+            cachedWidth = effectiveWidth;
+            osc1L = std::cos(angle1);
+            osc1R = std::sin(angle1);
+            osc2L = std::cos(angle2);
+            osc2R = std::sin(angle2);
+        }
 
         float lev1 = std::clamp(osc1Level + offsets.osc1Level, 0.0f, 1.0f);
         float lev2 = std::clamp(osc2Level + offsets.osc2Level, 0.0f, 1.0f);
@@ -447,7 +452,7 @@ public:
         float totalCutoffOctaves = keyTrackOctaves + envCutoffOffset + offsets.filterCutoffOctaves
                                    + (interVoiceFilterInput * (kInterVoice * 0.25f));
 
-        float effectiveCutoff = filterCutoffBase * std::exp2(totalCutoffOctaves);
+        float effectiveCutoff = filterCutoffBase * cutoffScale.get(totalCutoffOctaves, [](float octaves) { return std::exp2(octaves); });
         effectiveCutoff = std::clamp(effectiveCutoff, 15.0f, 20000.0f);
 
         float effectiveResonance = std::clamp(filterResonanceBase + offsets.filterResonance, 0.0f, 1.0f);
@@ -481,9 +486,15 @@ public:
         }
         else
         {
-            float panAngle = (effectivePan + 1.0f) * 0.7853981633974483f;
-            outL = vcaOutL * std::cos(panAngle) * 1.41421356f;
-            outR = vcaOutR * std::sin(panAngle) * 1.41421356f;
+            if (effectivePan != cachedPan)
+            {
+                cachedPan = effectivePan;
+                const float panAngle = (effectivePan + 1.0f) * 0.7853981633974483f;
+                panL = std::cos(panAngle);
+                panR = std::sin(panAngle);
+            }
+            outL = vcaOutL * panL * 1.41421356f;
+            outR = vcaOutR * panR * 1.41421356f;
         }
     }
 
@@ -506,6 +517,44 @@ public:
     }
 
 private:
+    /** Remembers the last result of a costly function: most inputs stay constant between samples */
+    struct Cached
+    {
+        template <typename Function>
+        float get(float input, Function&& function)
+        {
+            if (!valid || input != lastInput)
+            {
+                lastInput = input;
+                value = function(input);
+                valid = true;
+            }
+            return value;
+        }
+
+        float lastInput = 0.0f;
+        float value = 0.0f;
+        bool valid = false;
+    };
+
+    static float noteToHz(float semitones) noexcept
+    {
+        return 440.0f * std::exp2((semitones - 69.0f) * 0.08333333333f);
+    }
+
+    void invalidateCaches() noexcept
+    {
+        glideRate1.valid = false;
+        glideRate2.valid = false;
+    }
+
+    Cached glideRate1, glideRate2, pitch1, pitch2, subPitch, cutoffScale;
+    float cachedWidth = -1.0f;
+    float osc1L = 0.0f, osc1R = 0.0f, osc2L = 0.0f, osc2R = 0.0f;
+    float cachedPan = -2.0f;
+    float panL = 0.0f, panR = 0.0f;
+    ModRandom random;
+
     double sampleRate = 44100.0;
     Envelope ampEnv;
     Envelope filterEnv;

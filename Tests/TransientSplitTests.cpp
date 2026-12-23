@@ -15,7 +15,9 @@
 #include "../Source/TransientSplit/Parameters/ParameterIDs.h"
 #include "../Source/TransientSplit/Presets/FactoryPresets.h"
 #include <iostream>
+#include "AllocationCounter.h"
 #include <cassert>
+#include <functional>
 #include <cmath>
 
 void testTransientExtractorComplementarySum()
@@ -130,7 +132,11 @@ void testModularSlotBypassMutingAndActiveRouting()
         engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
         engine.setChannelGains(0.0f, 0.0f); // Unity bank gains
 
-        // 1. When testSlot is on Bypass (default), it must output silence
+        EffectChain& chain = (testSlot < 4) ? engine.getTransientChain() : engine.getSustainChain();
+        const int slotInChain = (testSlot < 4) ? testSlot : (testSlot - 4);
+
+        // 1. When testSlot is switched off, it must output silence
+        chain.setSlotBypass(slotInChain, true);
         engine.setSlotInputSource(testSlot, 1); // Stereo In (1)
         engine.setSlotRouting(testSlot, 1);     // Bus 1 Main Out (1)
 
@@ -150,8 +156,7 @@ void testModularSlotBypassMutingAndActiveRouting()
         }
 
         // 2. When testSlot is active (e.g. Overdrive), it outputs audio
-        EffectChain& chain = (testSlot < 4) ? engine.getTransientChain() : engine.getSustainChain();
-        const int slotInChain = (testSlot < 4) ? testSlot : (testSlot - 4);
+        chain.setSlotBypass(slotInChain, false);
         chain.setSlotType(slotInChain, EffectType::Overdrive);
         chain.setSlotParameters(slotInChain, 0.5f, 0.5f, 0.0f, 0.0f, 0.5f, 1.0f);
 
@@ -481,7 +486,21 @@ void testAllEffectTypesStability()
 
     for (auto type : types)
     {
-        slot.setType(type);
+        {
+            // Automation and modulation change these on the audio thread, so nothing may allocate
+            const AllocationCounter counter;
+            slot.setType(type);
+            for (int step = 0; step < 50; ++step)
+            {
+                const float v = static_cast<float>(step) / 49.0f;
+                slot.setParameters(v, 1.0f - v, v, 1.0f - v, v, 0.5f);
+                slot.process(bufL.data(), bufR.data(), blockSize);
+            }
+            if (counter.count() > 0)
+                std::cout << "effect " << static_cast<int>(type) << ": " << counter.count() << " allocations ";
+            assert(counter.count() == 0);
+        }
+
         slot.reset();
         slot.setParameters(0.8f, 0.7f, 0.5f, 0.4f, 0.6f, 1.0f);
 
@@ -783,6 +802,96 @@ void testPhaseSpatialSplitterDecomposition()
     std::cout << "PASSED!" << std::endl;
 }
 
+void testStreamControlsAndLookahead()
+{
+    std::cout << "[TEST] Attack/Body level, solo, mute, balance and lookahead timing... ";
+
+    const auto run = [](const std::function<void(TransientSplitEngine&)>& setUp)
+    {
+        TransientSplitEngine engine;
+        engine.prepare(48000.0, 128);
+        setUp(engine);
+
+        juce::AudioBuffer<float> buffer(2, 128);
+        std::array<double, 2> energy {};
+        juce::Random random(3);
+        for (int b = 0; b < 200; ++b)
+        {
+            for (int i = 0; i < 128; ++i)
+            {
+                const float burst = (b % 40) < 2 ? 0.8f : 0.1f;
+                const float v = (random.nextFloat() * 2.0f - 1.0f) * burst;
+                buffer.setSample(0, i, v);
+                buffer.setSample(1, i, v);
+            }
+            engine.process(buffer);
+            if (b >= 40)
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 128; ++i)
+                        energy[(size_t) ch] += buffer.getSample(ch, i) * buffer.getSample(ch, i);
+        }
+        return energy;
+    };
+
+    // Attack stream into slot 1 (an empty, switched-on slot), nothing else
+    const auto attackOnly = [](TransientSplitEngine& e)
+    {
+        for (int s = 0; s < 8; ++s)
+            e.setSlotRouting(s, 0);
+        e.setSlotInputSource(0, 2);
+        e.setSlotRouting(0, 1);
+        e.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+    };
+
+    const auto plain = run(attackOnly);
+    assert(plain[0] > 0.0);
+    const auto quieter = run([&](auto& e) { attackOnly(e); e.setChannelGains(-6.0f, 0.0f); });
+    assert(std::abs(quieter[0] / plain[0] - 0.2512) < 0.01);
+    const auto muted = run([&](auto& e) { attackOnly(e); e.setChannelsAudible(false, true); });
+    assert(muted[0] < plain[0] * 0.001);
+    const auto panned = run([&](auto& e) { attackOnly(e); e.setChannelPans(-1.0f, 0.0f); });
+    assert(panned[1] < panned[0] * 0.001);
+    const auto toBody = run([&](auto& e) { attackOnly(e); e.setMasterParameters(1.0f, 1.0f, 0.0f, false); });
+    assert(toBody[0] < plain[0] * 0.001);
+
+    // With lookahead the Attack stream, the Body stream and the plain input must all be delayed alike:
+    // Attack + Body - Input cancels, and the output is the input moved by the reported latency
+    const float busHeadroom = std::sqrt(0.5f); // two slots feed the bus
+    for (const float lookaheadMs : { 0.0f, 3.0f, 10.0f })
+    {
+        TransientSplitEngine engine;
+        engine.prepare(48000.0, 128);
+        for (int s = 0; s < 8; ++s)
+            engine.setSlotRouting(s, 0);
+        for (int s = 0; s < 2; ++s)
+        {
+            engine.setSlotInputSource(s, 2 + s);
+            engine.setSlotRouting(s, 1);
+        }
+        engine.setSplitParameters(5.0f, 80.0f, 0.5f, -40.0f, static_cast<DetectionMode>(0), lookaheadMs);
+        engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+
+        const int latency = engine.getLookaheadSamples();
+        assert(latency == static_cast<int>(lookaheadMs * 48.0f + 0.01f));
+
+        std::vector<float> in(128 * 60), out;
+        juce::Random random(5);
+        for (auto& v : in) v = random.nextFloat() * 0.4f - 0.2f;
+        for (size_t pos = 0; pos < in.size(); pos += 128)
+        {
+            juce::AudioBuffer<float> buffer(2, 128);
+            buffer.copyFrom(0, 0, in.data() + pos, 128);
+            buffer.copyFrom(1, 0, in.data() + pos, 128);
+            engine.process(buffer);
+            out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 128);
+        }
+        for (size_t i = 2048; i < in.size(); ++i)
+            assert(std::abs(out[i] - in[i - (size_t) latency] * busHeadroom) < 0.001f);
+    }
+
+    std::cout << "PASSED!" << std::endl;
+}
+
 int main()
 {
     std::cout << "============================================" << std::endl;
@@ -809,6 +918,7 @@ int main()
         testModulationEngineAndXYPad();
         testAllEffectTypesStability();
         testFactoryPresetsIntegrity();
+        testStreamControlsAndLookahead();
 
         std::cout << "============================================" << std::endl;
         std::cout << "  ALL OMNISPLIT TESTS PASSED!               " << std::endl;

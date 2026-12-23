@@ -2,7 +2,7 @@
 
 #include "../Common/MidiBlock.h"
 #include <vector>
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -48,7 +48,13 @@ private:
         int samplesRemaining;
     };
     std::vector<DelayedEvent> delayedQueue;
-    std::unordered_map<int, int> noteDelayMap;
+    struct NoteTiming
+    {
+        int delay = 0;         // samples the note-on was moved by
+        juce::int64 start = 0; // when it sounds, on the sampleClock
+    };
+    HeldNoteMap<NoteTiming> noteDelayMap;
+    juce::int64 sampleClock = 0; // start of the current buffer
 };
 
 } // namespace MidiFlux

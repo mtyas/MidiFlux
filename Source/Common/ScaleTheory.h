@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FixedContainers.h"
 #include <juce_core/juce_core.h>
 #include <vector>
 #include <array>
@@ -130,31 +131,27 @@ public:
     }
 
     // Quantize / Snap pitch to nearest note in scale
-    static int quantizeToScale(int noteNumber, int rootKey, int scaleType, bool snapUpward = false)
+    enum class SnapDirection { Closest = 0, Up, Down };
+
+    /** Moves a note onto the scale: to the closest scale note (the lower one if two are equally close),
+        or to the next one up or down */
+    static int quantizeToScale(int noteNumber, int rootKey, int scaleType, SnapDirection direction = SnapDirection::Closest)
     {
+        noteNumber = juce::jlimit(0, 127, noteNumber);
         if (scaleType < 0 || scaleType >= NumScales || scaleType == Scale_Chromatic)
-            return juce::jlimit(0, 127, noteNumber);
+            return noteNumber;
 
-        if (isNoteInScale(noteNumber, rootKey, scaleType))
-            return juce::jlimit(0, 127, noteNumber);
-
-        int bestNote = noteNumber;
-        int minDistance = 999;
-
-        for (int offset = -6; offset <= 6; ++offset)
+        for (int distance = 0; distance < 12; ++distance)
         {
-            int candidate = noteNumber + offset;
-            if (candidate >= 0 && candidate <= 127 && isNoteInScale(candidate, rootKey, scaleType))
-            {
-                int dist = std::abs(offset);
-                if (dist < minDistance || (dist == minDistance && snapUpward && offset > 0))
-                {
-                    minDistance = dist;
-                    bestNote = candidate;
-                }
-            }
+            const int below = noteNumber - distance;
+            if (direction != SnapDirection::Up && below >= 0 && isNoteInScale(below, rootKey, scaleType))
+                return below;
+
+            const int above = noteNumber + distance;
+            if (direction != SnapDirection::Down && above <= 127 && isNoteInScale(above, rootKey, scaleType))
+                return above;
         }
-        return juce::jlimit(0, 127, bestNote);
+        return noteNumber;
     }
 
     // Transpose note by diatonic steps in the given key/scale
@@ -180,7 +177,9 @@ public:
         return juce::jlimit(0, 127, current);
     }
 
-    static std::vector<int> getChordIntervals(int rootNote, ChordType chordType, int rootKey, int scaleType)
+    using ChordIntervals = FixedVector<int, 8>;
+
+    static ChordIntervals getChordIntervals(int rootNote, ChordType chordType, int rootKey, int scaleType)
     {
         if (chordType == Chord_DiatonicAuto)
         {
@@ -212,12 +211,13 @@ public:
 
     // Apply inversion and voicing to chord intervals.
     // Preserves chord nature and root note relationship!
-    static std::vector<int> applyInversion(const std::vector<int>& intervals, int inversion, int voicing)
+    template <typename Intervals>
+    static Intervals applyInversion(const Intervals& intervals, int inversion, int voicing)
     {
         if (intervals.empty())
             return intervals;
 
-        std::vector<int> result = intervals;
+        Intervals result = intervals;
         int n = static_cast<int>(result.size());
 
         // Inversion: Shift the first (inversion % n) notes up by 12 semitones.

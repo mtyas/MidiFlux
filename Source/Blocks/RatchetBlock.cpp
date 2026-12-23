@@ -12,7 +12,7 @@ void RatchetBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     reset();
-    queuedNotes.reserve(128);
+    queuedNotes.reserve(1024);
 }
 
 void RatchetBlock::reset()

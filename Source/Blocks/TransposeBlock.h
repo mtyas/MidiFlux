@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -39,7 +39,7 @@ private:
     float randomIntervalMode = 0.0f; // 0: Octave (+/-12), 1: Fifth (+/-7), 2: Third (+/-4), 3: Random
 
     FastRandom rng;
-    std::unordered_map<int, int> noteMap;
+    HeldNoteMap<int> noteMap;
 };
 
 } // namespace MidiFlux

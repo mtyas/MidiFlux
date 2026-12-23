@@ -1,8 +1,8 @@
 #pragma once
 
 #include <cmath>
-#include <cstdlib>
 #include <algorithm>
+#include "ModRandom.h"
 #include "../Parameters/ParameterIDs.h"
 
 class LFO
@@ -34,6 +34,8 @@ public:
         syncIndex = syncRateIndex;
         updateIncrement();
     }
+
+    void setSeed(uint32_t seed) noexcept { random.seed(seed); }
 
     void resetPhase()
     {
@@ -123,7 +125,7 @@ public:
 private:
     void generateNewRandomTarget()
     {
-        targetRandomValue = ((float)std::rand() / (float)RAND_MAX) * 2.0f - 1.0f;
+        targetRandomValue = random.nextBipolar();
     }
 
     void updateIncrement()
@@ -149,6 +151,7 @@ private:
         }
     }
 
+    ModRandom random;
     double sampleRate = 44100.0;
     double currentBpm = 120.0;
     float currentRateHz = 1.5f;

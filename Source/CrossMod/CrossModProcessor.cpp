@@ -8,6 +8,14 @@ CrossModProcessor::CrossModProcessor()
       presetManager(apvts),
       factoryPresets(FactoryPresets::getPresets())
 {
+    for (int i = 0; i < CrossModIDs::NUM_MOD_SLOTS; ++i)
+    {
+        modSlots[(size_t) i] = { apvts.getRawParameterValue(CrossModIDs::modSlotSource(i).getParamID()),
+                                 apvts.getRawParameterValue(CrossModIDs::modSlotDest(i).getParamID()),
+                                 apvts.getRawParameterValue(CrossModIDs::modSlotAmount(i).getParamID()) };
+    }
+
+    midiLearnManager.attach(apvts);
     presetManager.initialize();
     midiLearnManager.loadDefaultMapFromFile();
 }
@@ -55,150 +63,167 @@ void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         }
     }
 
-    // 2. Parse MIDI Events (including on-screen virtual keyboard)
-    keyboardState.processNextMidiBuffer(midiMessages, 0, buffer.getNumSamples(), true);
+    // 2. Render up to each MIDI event (including the on-screen keyboard's), then apply it, so notes
+    //    and controllers land on their exact sample
+    const int numSamples = buffer.getNumSamples();
+    keyboardState.processNextMidiBuffer(midiMessages, 0, numSamples, true);
 
+    int position = 0;
     for (const auto metadata : midiMessages)
     {
-        const auto msg = metadata.getMessage();
-        if (msg.isNoteOn())
-        {
-            engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity());
-        }
-        else if (msg.isNoteOff())
-        {
-            engine.noteOff(msg.getNoteNumber());
-        }
-        else if (msg.isAllNotesOff() || msg.isAllSoundOff())
-        {
-            engine.allNotesOff();
-        }
-        else if (msg.isPitchWheel())
-        {
-            float pb = juce::jmap((float)msg.getPitchWheelValue(), 0.0f, 16383.0f, -1.0f, 1.0f);
-            engine.setPitchBend(pb);
-        }
-        else if (msg.isController())
-        {
-            if (msg.getControllerNumber() == 1) // Mod Wheel
-            {
-                engine.setModWheel(msg.getControllerValue() / 127.0f);
-            }
-            midiLearnManager.processMidiController(msg, apvts);
-        }
-        else if (msg.isChannelPressure())
-        {
-            engine.setAftertouch(msg.getChannelPressureValue() / 127.0f);
-        }
+        const int eventPosition = juce::jlimit(position, numSamples, metadata.samplePosition);
+        renderRange(buffer, position, eventPosition);
+        position = eventPosition;
+        handleMidiMessage(metadata.getMessage());
     }
+    renderRange(buffer, position, numSamples);
+}
 
+void CrossModProcessor::handleMidiMessage(const juce::MidiMessage& msg)
+{
+    if (msg.isNoteOn())
+    {
+        engine.setNoteStartParameters(static_cast<VoiceMode>((int) raw.voiceMode->load()),
+                                      raw.osc1Glide->load(), raw.osc2Glide->load(),
+                                      raw.lfo1Retrig->load() > 0.5f, raw.lfo2Retrig->load() > 0.5f);
+        engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity());
+    }
+    else if (msg.isNoteOff())
+    {
+        engine.noteOff(msg.getNoteNumber());
+    }
+    else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+    {
+        engine.allNotesOff();
+    }
+    else if (msg.isPitchWheel())
+    {
+        engine.setPitchBend((float) (msg.getPitchWheelValue() - 8192) / 8192.0f);
+    }
+    else if (msg.isController())
+    {
+        if (msg.getControllerNumber() == 1) // Mod Wheel
+            engine.setModWheel(msg.getControllerValue() / 127.0f);
+        else if (msg.getControllerNumber() == 64) // Sustain Pedal
+            engine.setSustainPedal(msg.getControllerValue() >= 64);
+
+        midiLearnManager.processMidiController(msg, apvts);
+    }
+    else if (msg.isChannelPressure())
+    {
+        engine.setAftertouch(msg.getChannelPressureValue() / 127.0f);
+    }
+}
+
+void CrossModProcessor::renderRange(juce::AudioBuffer<float>& buffer, int start, int end)
+{
+    // Short steps keep modulation of the effects smooth at any host buffer size
+    constexpr int maxStep = 64;
+    while (start < end)
+    {
+        const int length = juce::jmin(maxStep, end - start);
+        juce::AudioBuffer<float> part(buffer.getArrayOfWritePointers(), buffer.getNumChannels(), start, length);
+        renderPart(part);
+        start += length;
+    }
+}
+
+void CrossModProcessor::renderPart(juce::AudioBuffer<float>& buffer)
+{
     // 3. Update Mod Matrix Slots from APVTS
     for (int i = 0; i < CrossModIDs::NUM_MOD_SLOTS; ++i)
     {
-        auto srcParam = apvts.getRawParameterValue(CrossModIDs::modSlotSource(i).getParamID());
-        auto dstParam = apvts.getRawParameterValue(CrossModIDs::modSlotDest(i).getParamID());
-        auto amtParam = apvts.getRawParameterValue(CrossModIDs::modSlotAmount(i).getParamID());
-
-        if (srcParam && dstParam && amtParam)
-        {
-            auto src = static_cast<ModSource>((int)srcParam->load());
-            auto dst = static_cast<ModDestination>((int)dstParam->load());
-            float amt = amtParam->load();
-            engine.setModMatrixSlot(i, src, dst, amt);
-        }
+        const auto& slot = modSlots[(size_t) i];
+        engine.setModMatrixSlot(i,
+                                static_cast<ModSource>((int) slot.source->load()),
+                                static_cast<ModDestination>((int) slot.destination->load()),
+                                slot.amount->load());
     }
 
     // 4. Read Synthesis Parameters
-    auto getVal = [this](const juce::ParameterID& pid) -> float
-    {
-        if (auto* p = apvts.getRawParameterValue(pid.getParamID()))
-            return p->load();
-        return 0.0f;
-    };
+    auto voiceMode = static_cast<VoiceMode>((int)raw.voiceMode->load());
+    float osc1Glide = raw.osc1Glide->load();
+    float osc2Glide = raw.osc2Glide->load();
+    float voiceCrossMod = raw.voiceCrossMod->load();
 
-    auto voiceMode = static_cast<VoiceMode>((int)getVal(CrossModIDs::voiceMode));
-    float osc1Glide = getVal(CrossModIDs::osc1Glide);
-    float osc2Glide = getVal(CrossModIDs::osc2Glide);
-    float voiceCrossMod = getVal(CrossModIDs::voiceCrossMod);
+    auto osc1Waveform = static_cast<OscWaveform>((int)raw.osc1Waveform->load());
+    int osc1Coarse = (int)raw.osc1Coarse->load();
+    float osc1Fine = raw.osc1Fine->load();
+    float osc1Level = raw.osc1Level->load();
 
-    auto osc1Waveform = static_cast<OscWaveform>((int)getVal(CrossModIDs::osc1Waveform));
-    int osc1Coarse = (int)getVal(CrossModIDs::osc1Coarse);
-    float osc1Fine = getVal(CrossModIDs::osc1Fine);
-    float osc1Level = getVal(CrossModIDs::osc1Level);
+    auto crossModMode = static_cast<CrossModMode>((int)raw.crossModMode->load());
+    float crossMod1to2 = raw.crossMod1to2->load();
+    float crossMod2to1 = raw.crossMod2to1->load();
 
-    auto crossModMode = static_cast<CrossModMode>((int)getVal(CrossModIDs::crossModMode));
-    float crossMod1to2 = getVal(CrossModIDs::crossMod1to2);
-    float crossMod2to1 = getVal(CrossModIDs::crossMod2to1);
+    auto osc2Waveform = static_cast<OscWaveform>((int)raw.osc2Waveform->load());
+    int osc2Coarse = (int)raw.osc2Coarse->load();
+    float osc2Fine = raw.osc2Fine->load();
+    float osc2Level = raw.osc2Level->load();
 
-    auto osc2Waveform = static_cast<OscWaveform>((int)getVal(CrossModIDs::osc2Waveform));
-    int osc2Coarse = (int)getVal(CrossModIDs::osc2Coarse);
-    float osc2Fine = getVal(CrossModIDs::osc2Fine);
-    float osc2Level = getVal(CrossModIDs::osc2Level);
+    auto subOscWaveform = static_cast<OscWaveform>((int)raw.subOscWaveform->load());
+    auto subOscOctave = static_cast<SubOscOctave>((int)raw.subOscOctave->load());
+    float subOscLevel = raw.subOscLevel->load();
 
-    auto subOscWaveform = static_cast<OscWaveform>((int)getVal(CrossModIDs::subOscWaveform));
-    auto subOscOctave = static_cast<SubOscOctave>((int)getVal(CrossModIDs::subOscOctave));
-    float subOscLevel = getVal(CrossModIDs::subOscLevel);
+    float filterCutoff = raw.filterCutoff->load();
+    float filterResonance = raw.filterResonance->load();
+    auto filterType = static_cast<FilterType>((int)raw.filterType->load());
+    float filterDrive = raw.filterDrive->load();
+    float filterKeyTrack = raw.filterKeyTrack->load();
+    float filterEnvAmt = raw.filterEnvAmt->load();
 
-    float filterCutoff = getVal(CrossModIDs::filterCutoff);
-    float filterResonance = getVal(CrossModIDs::filterResonance);
-    auto filterType = static_cast<FilterType>((int)getVal(CrossModIDs::filterType));
-    float filterDrive = getVal(CrossModIDs::filterDrive);
-    float filterKeyTrack = getVal(CrossModIDs::filterKeyTrack);
-    float filterEnvAmt = getVal(CrossModIDs::filterEnvAmt);
+    float ampA = raw.ampAttack->load();
+    float ampD = raw.ampDecay->load();
+    float ampS = raw.ampSustain->load();
+    float ampR = raw.ampRelease->load();
 
-    float ampA = getVal(CrossModIDs::ampAttack);
-    float ampD = getVal(CrossModIDs::ampDecay);
-    float ampS = getVal(CrossModIDs::ampSustain);
-    float ampR = getVal(CrossModIDs::ampRelease);
+    float filtA = raw.filterAttack->load();
+    float filtD = raw.filterDecay->load();
+    float filtS = raw.filterSustain->load();
+    float filtR = raw.filterRelease->load();
 
-    float filtA = getVal(CrossModIDs::filterAttack);
-    float filtD = getVal(CrossModIDs::filterDecay);
-    float filtS = getVal(CrossModIDs::filterSustain);
-    float filtR = getVal(CrossModIDs::filterRelease);
+    float modA = raw.modAttack->load();
+    float modD = raw.modDecay->load();
+    float modS = raw.modSustain->load();
+    float modR = raw.modRelease->load();
 
-    float modA = getVal(CrossModIDs::modAttack);
-    float modD = getVal(CrossModIDs::modDecay);
-    float modS = getVal(CrossModIDs::modSustain);
-    float modR = getVal(CrossModIDs::modRelease);
+    float lfo1Rate = raw.lfo1Rate->load();
+    auto lfo1Shape = static_cast<LFOShape>((int)raw.lfo1Shape->load());
+    bool lfo1Sync = raw.lfo1Sync->load() > 0.5f;
+    int lfo1SyncRate = (int)raw.lfo1SyncRate->load();
+    bool lfo1Retr = raw.lfo1Retrig->load() > 0.5f;
 
-    float lfo1Rate = getVal(CrossModIDs::lfo1Rate);
-    auto lfo1Shape = static_cast<LFOShape>((int)getVal(CrossModIDs::lfo1Shape));
-    bool lfo1Sync = getVal(CrossModIDs::lfo1Sync) > 0.5f;
-    int lfo1SyncRate = (int)getVal(CrossModIDs::lfo1SyncRate);
-    bool lfo1Retr = getVal(CrossModIDs::lfo1Retrig) > 0.5f;
+    float lfo2Rate = raw.lfo2Rate->load();
+    auto lfo2Shape = static_cast<LFOShape>((int)raw.lfo2Shape->load());
+    bool lfo2Sync = raw.lfo2Sync->load() > 0.5f;
+    int lfo2SyncRate = (int)raw.lfo2SyncRate->load();
+    bool lfo2Retr = raw.lfo2Retrig->load() > 0.5f;
 
-    float lfo2Rate = getVal(CrossModIDs::lfo2Rate);
-    auto lfo2Shape = static_cast<LFOShape>((int)getVal(CrossModIDs::lfo2Shape));
-    bool lfo2Sync = getVal(CrossModIDs::lfo2Sync) > 0.5f;
-    int lfo2SyncRate = (int)getVal(CrossModIDs::lfo2SyncRate);
-    bool lfo2Retr = getVal(CrossModIDs::lfo2Retrig) > 0.5f;
+    float masterVolume = raw.masterVolume->load();
+    float masterPan = raw.masterPan->load();
+    float stereoWidth = raw.stereoWidth->load();
+    float vcaWarmth = raw.vcaSaturation->load();
 
-    float masterVolume = getVal(CrossModIDs::masterVolume);
-    float masterPan = getVal(CrossModIDs::masterPan);
-    float stereoWidth = getVal(CrossModIDs::stereoWidth);
-    float vcaWarmth = getVal(CrossModIDs::vcaSaturation);
+    auto fxRoutingOrder = static_cast<FxOrder>((int)raw.fxRoutingOrder->load());
 
-    auto fxRoutingOrder = static_cast<FxOrder>((int)getVal(CrossModIDs::fxRoutingOrder));
+    auto modType = static_cast<ModFxType>((int)raw.modFxType->load());
+    float modRate = raw.modFxRate->load();
+    float modDepth = raw.modFxDepth->load();
+    float modFeedback = raw.modFxFeedback->load();
+    float modMix = raw.modFxMix->load();
 
-    auto modType = static_cast<ModFxType>((int)getVal(CrossModIDs::modFxType));
-    float modRate = getVal(CrossModIDs::modFxRate);
-    float modDepth = getVal(CrossModIDs::modFxDepth);
-    float modFeedback = getVal(CrossModIDs::modFxFeedback);
-    float modMix = getVal(CrossModIDs::modFxMix);
+    auto delayType = static_cast<DelayFxType>((int)raw.delayFxType->load());
+    float delayTime = raw.delayFxTime->load();
+    float delayFeedback = raw.delayFxFeedback->load();
+    float delayTone = raw.delayFxTone->load();
+    float delayMix = raw.delayFxMix->load();
+    bool delaySync = raw.delayFxSync->load() > 0.5f;
+    int delaySyncRate = (int)raw.delayFxSyncRate->load();
 
-    auto delayType = static_cast<DelayFxType>((int)getVal(CrossModIDs::delayFxType));
-    float delayTime = getVal(CrossModIDs::delayFxTime);
-    float delayFeedback = getVal(CrossModIDs::delayFxFeedback);
-    float delayTone = getVal(CrossModIDs::delayFxTone);
-    float delayMix = getVal(CrossModIDs::delayFxMix);
-    bool delaySync = getVal(CrossModIDs::delayFxSync) > 0.5f;
-    int delaySyncRate = (int)getVal(CrossModIDs::delayFxSyncRate);
-
-    auto reverbType = static_cast<ReverbFxType>((int)getVal(CrossModIDs::reverbFxType));
-    float reverbDecay = getVal(CrossModIDs::reverbFxDecay);
-    float reverbDamping = getVal(CrossModIDs::reverbFxDamping);
-    float reverbTone = getVal(CrossModIDs::reverbFxTone);
-    float reverbMix = getVal(CrossModIDs::reverbFxMix);
+    auto reverbType = static_cast<ReverbFxType>((int)raw.reverbFxType->load());
+    float reverbDecay = raw.reverbFxDecay->load();
+    float reverbDamping = raw.reverbFxDamping->load();
+    float reverbTone = raw.reverbFxTone->load();
+    float reverbMix = raw.reverbFxMix->load();
 
     // Update envelopes on voices
     engine.updateVoiceEnvelopeParameters(ampA, ampD, ampS, ampR,
@@ -226,6 +251,21 @@ void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                         delayType, delayTime, delayFeedback, delayTone, delayMix,
                         delaySync, delaySyncRate,
                         reverbType, reverbDecay, reverbDamping, reverbTone, reverbMix);
+}
+
+double CrossModProcessor::getTailLengthSeconds() const
+{
+    // Time for a released note to fade, then for the reverb and the delay's repeats
+    double tail = raw.ampRelease->load() * 2.5;
+    if (raw.reverbFxMix->load() > 0.001f)
+        tail += raw.reverbFxDecay->load();
+    if (raw.delayFxMix->load() > 0.001f)
+    {
+        const double seconds = raw.delayFxSync->load() > 0.5f ? 1.8 : (double) raw.delayFxTime->load();
+        const double feedback = juce::jlimit(0.001, 0.95, (double) raw.delayFxFeedback->load());
+        tail += juce::jmin(30.0, seconds * (1.0 + std::log(0.001) / std::log(feedback)));
+    }
+    return tail;
 }
 
 juce::AudioProcessorEditor* CrossModProcessor::createEditor()
@@ -273,9 +313,19 @@ juce::String CrossModProcessor::getFactoryPresetName(int index) const
     return presetManager.getPresetName(index);
 }
 
+// The MIDI map is saved next to the parameters. It must not stay in the parameter tree after loading, or the
+// next save would contain the old map as well as the current one.
+static void removeMidiMappings(juce::ValueTree& state)
+{
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (state.getChild(i).hasType("MidiMappings"))
+            state.removeChild(i, nullptr);
+}
+
 void CrossModProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    removeMidiMappings(state);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     if (xml != nullptr)
     {
@@ -289,7 +339,9 @@ void CrossModProcessor::setStateInformation(const void* data, int sizeInBytes)
     std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
     if (xmlState != nullptr && xmlState->hasTagName(apvts.state.getType()))
     {
-        apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
+        auto state = juce::ValueTree::fromXml(*xmlState);
+        removeMidiMappings(state);
+        apvts.replaceState(state);
         midiLearnManager.loadFromXml(*xmlState);
     }
 }

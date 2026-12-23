@@ -33,6 +33,7 @@ public:
     void setSampleRate(double newSampleRate)
     {
         sampleRate = std::max(1.0, newSampleRate);
+        coefficientsValid = false;
         reset();
     }
 
@@ -53,8 +54,14 @@ public:
     void setParameters(float cutoffHz, float resonance, FilterType type, float drive)
     {
         float maxCutoff = std::min(18500.0f, (float)(sampleRate * 0.42));
-        currentCutoff = std::clamp(cutoffHz, 15.0f, maxCutoff);
-        currentResonance = std::clamp(resonance, 0.0f, 0.995f);
+        const float newCutoff = std::clamp(cutoffHz, 15.0f, maxCutoff);
+        const float newResonance = std::clamp(resonance, 0.0f, 0.995f);
+        if (newCutoff != currentCutoff || newResonance != currentResonance)
+        {
+            currentCutoff = newCutoff;
+            currentResonance = newResonance;
+            coefficientsValid = false;
+        }
         currentType = type;
         currentDrive = std::clamp(drive, 0.0f, 1.0f);
         if (currentResonance > 0.95f && std::abs(s1) < 1e-6f && std::abs(s2) < 1e-6f)
@@ -79,20 +86,8 @@ public:
         float driveGain = 1.0f + currentDrive * 2.5f;
         float drivenInput = fast_tanh(input * driveGain);
 
-        // 2x internal oversampling for perfect stability under audio-rate modulation:
-        // With 2x oversampling, effective sample rate is 2 * sampleRate
-        // wd is always <= 0.85!
-        float wd = 3.141592653589793f * currentCutoff / (float)(sampleRate * 2.0);
-        wd = std::clamp(wd, 0.0001f, 0.85f);
-        float g = fast_tan(wd);
-
-        // Resonance parameter (q factor / damping factor)
-        // At resonance = 1.0, k -> 0.01 (clean self-oscillation with soft saturation)
-        float k = 2.0f * (1.0f - currentResonance);
-
-        float denom1 = 1.0f + g * (k + g);
-        float k2 = 1.41421356f;
-        float denom2 = 1.0f + g * (k2 + g);
+        if (!coefficientsValid)
+            updateCoefficients();
 
         float stage1Output = 0.0f;
         float stage2Output = 0.0f;
@@ -144,6 +139,32 @@ public:
     }
 
 private:
+    // Only recomputed when cutoff or resonance move, instead of on every sample
+    void updateCoefficients() noexcept
+    {
+        // 2x internal oversampling for perfect stability under audio-rate modulation:
+        // With 2x oversampling, effective sample rate is 2 * sampleRate
+        // wd is always <= 0.85!
+        float wd = 3.141592653589793f * currentCutoff / (float)(sampleRate * 2.0);
+        wd = std::clamp(wd, 0.0001f, 0.85f);
+        g = fast_tan(wd);
+
+        // Resonance parameter (q factor / damping factor)
+        // At resonance = 1.0, k -> 0.01 (clean self-oscillation with soft saturation)
+        k = 2.0f * (1.0f - currentResonance);
+
+        denom1 = 1.0f + g * (k + g);
+        denom2 = 1.0f + g * (k2 + g);
+        coefficientsValid = true;
+    }
+
+    static constexpr float k2 = 1.41421356f;
+    bool coefficientsValid = false;
+    float g = 0.0f;
+    float k = 0.0f;
+    float denom1 = 1.0f;
+    float denom2 = 1.0f;
+
     double sampleRate = 44100.0;
     float currentCutoff = 1000.0f;
     float currentResonance = 0.1f;

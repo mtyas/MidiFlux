@@ -983,6 +983,17 @@ void testMidiLearn()
     TEST_ASSERT(mlmRestored.getMappingForParam("crossMod1to2", restCC2, restCh2) && restCC2 == 71,
                 "Restored manager has crossMod1to2 mapped to CC 71");
 
+    // Older versions could save an outdated copy of the map before the current one
+    juce::XmlElement twice("State");
+    MidiLearnManager outdated;
+    outdated.setMapping("filterCutoff", 20, 0);
+    outdated.saveToXml(twice);
+    mlm.saveToXml(twice);
+    MidiLearnManager fromOldProject;
+    fromOldProject.loadFromXml(twice);
+    TEST_ASSERT(fromOldProject.getMappingForParam("filterCutoff", restCC1, restCh1) && restCC1 == 74,
+                "A project with an outdated copy of the map loads the current one");
+
     // 6. Unassign and Clear
     mlm.removeMappingForParam("filterCutoff");
     TEST_ASSERT(!mlm.getMappingForParam("filterCutoff", cc, ch), "removeMappingForParam unmaps filterCutoff");
@@ -1317,6 +1328,79 @@ void testAudioRateFilterModulationStability()
     TEST_ASSERT(block.getMagnitude(0, 0, 512) > 0.01f, "Engine cleanly sounds new notes after stress recovery");
 }
 
+void testSustainPedalAndRepeatability()
+{
+    std::cout << "\n=== Testing Sustain Pedal, Note-Start Settings & Repeatable Renders ===\n";
+
+    const auto render = [](CrossModEngine& engine, juce::AudioBuffer<float>& buf, VoiceMode mode, float delayMix = 0.0f)
+    {
+        buf.clear();
+        engine.processBlock(buf, mode, CrossModMode::FM, 0.0f, 0.0f, 0.0f,
+                            OscWaveform::Saw, 0, 0.0f, 0.8f, OscWaveform::Square, 0, 5.0f, 0.5f,
+                            OscWaveform::Square, SubOscOctave::OctaveMinus1, 0.2f, 0.2f, 0.1f,
+                            2000.0f, 0.3f, FilterType::Lowpass24, 0.2f, 0.5f, 0.3f,
+                            0.001f, 0.1f, 0.8f, 0.01f, 0.01f, 0.2f, 0.5f, 0.1f, 0.01f, 0.2f, 0.5f, 0.1f,
+                            5.0f, LFOShape::SampleAndHold, false, 6, true, 1.0f, LFOShape::Sine, false, 6, false,
+                            0.7f, 0.0f, 0.5f, 0.2f, FxOrder::Mod_Dly_Rvb,
+                            ModFxType::Chorus, 0.5f, 0.5f, 0.0f, 0.0f,
+                            DelayFxType::Digital, 0.1f, 0.5f, 0.8f, delayMix, false, 6,
+                            ReverbFxType::Hall, 1.0f, 0.5f, 0.5f, 0.0f);
+        return buf.getMagnitude(0, buf.getNumSamples());
+    };
+
+    for (auto mode : { VoiceMode::PolyMultiMono, VoiceMode::Mono, VoiceMode::MonoUnison })
+    {
+        auto engine = std::make_unique<CrossModEngine>();
+        engine->prepare(44100.0, 512);
+        juce::AudioBuffer<float> buf(2, 512);
+
+        // The very first note, straight after loading in any voice mode, must sound
+        engine->setNoteStartParameters(mode, 0.0f, 0.0f, true, false);
+        engine->setSustainPedal(true);
+        engine->noteOn(60, 0.9f);
+        TEST_ASSERT(render(*engine, buf, mode) > 0.01f, "First note after loading sounds");
+
+        engine->noteOff(60);
+        for (int i = 0; i < 40; ++i) render(*engine, buf, mode);
+        TEST_ASSERT(render(*engine, buf, mode) > 0.01f, "Sustain pedal holds a released note");
+
+        engine->setSustainPedal(false);
+        for (int i = 0; i < 40; ++i) render(*engine, buf, mode);
+        TEST_ASSERT(render(*engine, buf, mode) < 0.001f, "Lifting the pedal releases it");
+    }
+
+    // Two engines given the same notes must sound identical, random modulation included
+    const auto bounce = [&]
+    {
+        auto engine = std::make_unique<CrossModEngine>();
+        engine->prepare(44100.0, 4096);
+        engine->setModMatrixSlot(0, ModSource::RandomSH, ModDestination::FilterCutoff, 0.5f);
+        engine->setModMatrixSlot(1, ModSource::LFO1, ModDestination::Osc1Pitch, 0.3f);
+        engine->noteOn(48, 0.9f);
+        engine->noteOn(55, 0.7f);
+        juce::AudioBuffer<float> buf(2, 4096);
+        render(*engine, buf, VoiceMode::PolyMultiMono);
+        return buf;
+    };
+    const auto first = bounce(), second = bounce();
+    float difference = 0.0f;
+    for (int i = 0; i < first.getNumSamples(); ++i)
+        difference = std::max(difference, std::abs(first.getSample(0, i) - second.getSample(0, i)));
+    TEST_ASSERT(difference == 0.0f, "Same notes give an identical render");
+
+    // Turning the delay back on after a long pause must not replay old echoes
+    auto engine = std::make_unique<CrossModEngine>();
+    engine->prepare(44100.0, 512);
+    juce::AudioBuffer<float> buf(2, 512);
+    engine->noteOn(60, 1.0f);
+    for (int i = 0; i < 20; ++i) render(*engine, buf, VoiceMode::PolyMultiMono, 0.5f);
+    engine->noteOff(60);
+    for (int i = 0; i < 300; ++i) render(*engine, buf, VoiceMode::PolyMultiMono, 0.0f);
+    float replayed = 0.0f;
+    for (int i = 0; i < 60; ++i) replayed = std::max(replayed, render(*engine, buf, VoiceMode::PolyMultiMono, 0.5f));
+    TEST_ASSERT(replayed < 0.0001f, "No old echoes when the delay is turned back on");
+}
+
 int main()
 {
     std::cout << "========================================\n";
@@ -1340,6 +1424,7 @@ int main()
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();
     testMidiLearn();
+    testSustainPedalAndRepeatability();
 
     std::cout << "\n========================================\n";
     if (g_testFailures == 0)

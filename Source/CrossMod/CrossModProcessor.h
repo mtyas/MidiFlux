@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "DSP/CrossModEngine.h"
 #include "Parameters/ParameterIDs.h"
+#include "Parameters/RawParams.h"
 #include "Presets/FactoryPresets.h"
 #include "Presets/PresetManager.h"
 #include "MIDI/MidiLearnManager.h"
@@ -29,7 +30,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override;
 
     int getNumPrograms() override;
     int getCurrentProgram() override;
@@ -57,6 +58,20 @@ public:
 private:
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
+    CrossModRawParams raw { apvts };
+
+    struct ModSlotParams
+    {
+        std::atomic<float>* source = nullptr;
+        std::atomic<float>* destination = nullptr;
+        std::atomic<float>* amount = nullptr;
+    };
+    std::array<ModSlotParams, (size_t) CrossModIDs::NUM_MOD_SLOTS> modSlots;
+
+    void handleMidiMessage(const juce::MidiMessage& msg);
+    void renderRange(juce::AudioBuffer<float>& buffer, int start, int end);
+    void renderPart(juce::AudioBuffer<float>& buffer);
+
     PresetManager presetManager;
     MidiLearnManager midiLearnManager;
     juce::MidiKeyboardState keyboardState;

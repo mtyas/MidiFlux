@@ -13,8 +13,7 @@ void HumanizerBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     reset();
-    delayedQueue.reserve(128);
-    noteDelayMap.reserve(128);
+    delayedQueue.reserve(1024);
 }
 
 void HumanizerBlock::reset()
@@ -138,7 +137,7 @@ void HumanizerBlock::processBlock(const juce::MidiBuffer& inputMidi,
             // Ensure non-negative delay for real-time queue
             float safeDelayMs = std::max(0.0f, totalMsOffset);
             int sampleOffset = static_cast<int>(safeDelayMs * 0.001f * (float)currentSampleRate);
-            noteDelayMap[key] = sampleOffset;
+            noteDelayMap[key] = { sampleOffset, sampleClock + samplePos + sampleOffset };
 
             // Pronounced velocity dynamics jitter
             float vel = msg.getVelocity();
@@ -164,10 +163,12 @@ void HumanizerBlock::processBlock(const juce::MidiBuffer& inputMidi,
         else if (msg.isNoteOff())
         {
             int sampleOffset = 0;
+            juce::int64 start = 0;
             auto it = noteDelayMap.find(key);
             if (it != noteDelayMap.end())
             {
-                sampleOffset = it->second;
+                sampleOffset = it->second.delay;
+                start = it->second.start;
                 noteDelayMap.erase(it);
             }
 
@@ -177,7 +178,8 @@ void HumanizerBlock::processBlock(const juce::MidiBuffer& inputMidi,
                 sampleOffset = std::max(0, sampleOffset + static_cast<int>(durOffsetMs * 0.001f * (float)currentSampleRate));
             }
 
-            int targetSample = samplePos + sampleOffset;
+            // A short note must not end before its delayed start
+            int targetSample = juce::jmax(samplePos + sampleOffset, static_cast<int>(start - sampleClock) + 1);
             if (targetSample < ctx.numSamples)
             {
                 outputMidi.addEvent(msg, targetSample);
@@ -192,6 +194,8 @@ void HumanizerBlock::processBlock(const juce::MidiBuffer& inputMidi,
             outputMidi.addEvent(msg, samplePos);
         }
     }
+
+    sampleClock += ctx.numSamples;
 }
 
 juce::String HumanizerBlock::getStatusDescription() const

@@ -174,10 +174,31 @@ public:
         phaseSpatialSplitter.setParameters(thresh, windowMs, spread);
     }
 
+    /** Levels of the Attack and Body streams, in dB (-60 = off) */
     void setChannelGains(float transDb, float sustDb) noexcept
     {
-        transGainLinear = (transDb <= -59.5f) ? 0.0f : std::pow(10.0f, transDb * 0.05f);
-        sustGainLinear  = (sustDb  <= -59.5f) ? 0.0f : std::pow(10.0f, sustDb  * 0.05f);
+        transGainDb = transDb;
+        sustGainDb = sustDb;
+    }
+
+    /** Positions of the Attack and Body streams, -1 (left) to 1 (right) */
+    void setChannelPans(float transPan, float sustPan) noexcept
+    {
+        transientPan = transPan;
+        sustainPan = sustPan;
+    }
+
+    void setChannelsAudible(bool trans, bool sust) noexcept
+    {
+        transientAudible = trans;
+        sustainAudible = sust;
+    }
+
+    /** Delay added to everything so the splitter can react ahead of the sound */
+    int getLookaheadSamples() const noexcept
+    {
+        return std::clamp(static_cast<int>(currentLookaheadMs * 0.001f * currentSampleRate),
+                          0, extractor.getMaxLookaheadSamples());
     }
 
     void setSlotInputSource(int slotIndex, int sourceChoice) noexcept
@@ -196,125 +217,22 @@ public:
     {
         if (sourceSlot < 0 || sourceSlot >= 8 || targetSlot < 0 || targetSlot >= 8)
             return false;
+
         if (sourceSlot == targetSlot)
             return true;
 
-        std::array<std::vector<int>, 8> adj;
-        for (int s = 0; s < 8; ++s)
-        {
-            const int inSrc = slotInputSources[s];
-            if (inSrc >= 17 && inSrc <= 24)
-            {
-                int upSlot = inSrc - 17;
-                if (upSlot >= 0 && upSlot < 8 && upSlot != s)
-                    adj[upSlot].push_back(s);
-            }
-
-            const int dest = slotDestinations[s];
-            if (dest >= 7 && dest <= 14) // Dest Choice for slots 1..8
-            {
-                int target = dest - 7;
-                if (target >= 0 && target < 8 && target != s)
-                    adj[s].push_back(target);
-            }
-            else if (dest == 6 && s < 7) // Next slot
-            {
-                adj[s].push_back(s + 1);
-            }
-        }
-
-        adj[sourceSlot].push_back(targetSlot);
-
-        std::array<bool, 8> visited {};
-        std::array<bool, 8> inStack {};
-
-        auto dfs = [&](auto& self, int u) -> bool
-        {
-            visited[u] = true;
-            inStack[u] = true;
-            for (int v : adj[u])
-            {
-                if (!visited[v] && self(self, v))
-                    return true;
-                if (inStack[v])
-                    return true;
-            }
-            inStack[u] = false;
-            return false;
-        };
-
-        for (int i = 0; i < 8; ++i)
-        {
-            if (!visited[i] && dfs(dfs, i))
-                return true;
-        }
-        return false;
+        // Adding the link closes a loop anywhere if no complete order exists any more
+        auto links = getSlotLinks();
+        links[static_cast<size_t>(sourceSlot)] |= static_cast<uint8_t>(1u << targetSlot);
+        std::array<int, 8> order;
+        return sortSlots(links, order) < 8;
     }
 
-    std::vector<int> getTopologicalExecutionOrder() const
+    /** Order in which each slot comes after every slot that feeds it */
+    std::array<int, 8> getTopologicalExecutionOrder() const
     {
-        std::array<std::vector<int>, 8> adj;
-        std::array<int, 8> inDegree {};
-
-        for (int s = 0; s < 8; ++s)
-        {
-            const int inSrc = slotInputSources[s];
-            if (inSrc >= 17 && inSrc <= 24)
-            {
-                int upSlot = inSrc - 17;
-                if (upSlot >= 0 && upSlot < 8 && upSlot != s)
-                {
-                    adj[upSlot].push_back(s);
-                    inDegree[s]++;
-                }
-            }
-
-            const int dest = slotDestinations[s];
-            if (dest >= 7 && dest <= 14)
-            {
-                int target = dest - 7;
-                if (target >= 0 && target < 8 && target != s)
-                {
-                    adj[s].push_back(target);
-                    inDegree[target]++;
-                }
-            }
-            else if (dest == 6 && s < 7)
-            {
-                adj[s].push_back(s + 1);
-                inDegree[s + 1]++;
-            }
-        }
-
-        std::vector<int> order;
-        std::vector<int> q;
-        for (int i = 0; i < 8; ++i)
-        {
-            if (inDegree[i] == 0)
-                q.push_back(i);
-        }
-
-        while (!q.empty())
-        {
-            int u = q.front();
-            q.erase(q.begin());
-            order.push_back(u);
-
-            for (int v : adj[u])
-            {
-                if (--inDegree[v] == 0)
-                    q.push_back(v);
-            }
-        }
-
-        if (order.size() < 8)
-        {
-            for (int i = 0; i < 8; ++i)
-            {
-                if (std::find(order.begin(), order.end(), i) == order.end())
-                    order.push_back(i);
-            }
-        }
+        std::array<int, 8> order;
+        sortSlots(getSlotLinks(), order);
         return order;
     }
 
@@ -344,12 +262,6 @@ public:
         const float* inL = mainBuffer.getReadPointer(0);
         const float* inR = (numChannels > 1) ? mainBuffer.getReadPointer(1) : inL;
 
-        for (int i = 0; i < numSamples; ++i)
-        {
-            dryBufferL[i] = inL[i];
-            dryBufferR[i] = inR[i];
-        }
-
         // Apply Pre-Processor Modulations
         const float modAttack = modEngine.getOffset(ModDest::SplitAttack);
         const float modRelease = modEngine.getOffset(ModDest::SplitRelease);
@@ -361,14 +273,25 @@ public:
             std::clamp(baseReleaseMs + modRelease * 200.0f, 10.0f, 500.0f),
             std::clamp(baseSensitivity + modSens, 0.0f, 1.0f),
             std::clamp(baseThresholdDb + modThresh * 20.0f, -60.0f, 0.0f),
-            currentDetectionMode, static_cast<int>(currentLookaheadMs * 0.001f * currentSampleRate),
-            0.0f, 0.0f, 0.0f, 0.0f, SplitSoloMode::Normal);
+            currentDetectionMode, getLookaheadSamples(),
+            transGainDb, sustGainDb, transientPan, sustainPan, SplitSoloMode::Normal);
 
         // Run Transient Extractor
         extractor.process(inL, (numChannels > 1) ? inR : nullptr,
                           transBufferL.data(), transBufferR.data(),
                           sustBufferL.data(), sustBufferR.data(),
-                          numSamples);
+                          numSamples, dryBufferL.data(), dryBufferR.data());
+        if (numChannels == 1)
+            std::copy_n(dryBufferL.data(), numSamples, dryBufferR.data());
+
+        applySplitBalance(numSamples);
+        meterTrans.store(extractor.getTransientMeterLevel(), std::memory_order_relaxed);
+        meterSust.store(extractor.getSustainMeterLevel(), std::memory_order_relaxed);
+
+        // Everything from here on uses the delayed input, so it stays in time with the Attack and
+        // Body streams when lookahead is on
+        inL = dryBufferL.data();
+        inR = dryBufferR.data();
 
         // Apply Filter Bank Modulations
         const ModDest fFreqDests[3] = { ModDest::Filt1Freq, ModDest::Filt2Freq, ModDest::Filt3Freq };
@@ -699,6 +622,83 @@ public:
     int getVisualizerWriteIndex() const noexcept { return visWriteIndex.load(std::memory_order_relaxed); }
 
 private:
+    using SlotLinks = std::array<uint8_t, 8>; // for each slot, one bit per slot it feeds
+
+    SlotLinks getSlotLinks() const noexcept
+    {
+        SlotLinks links {};
+        const auto link = [&links](int from, int to)
+        {
+            if (from != to)
+                links[static_cast<size_t>(from)] |= static_cast<uint8_t>(1u << to);
+        };
+
+        for (int s = 0; s < 8; ++s)
+        {
+            const int source = slotInputSources[s];
+            if (source >= 17 && source <= 24) // from slot 1..8
+                link(source - 17, s);
+
+            const int dest = slotDestinations[s];
+            if (dest >= 7 && dest <= 14) // to slot 1..8
+                link(s, dest - 7);
+            else if (dest == 6 && s < 7) // to the next slot
+                link(s, s + 1);
+        }
+        return links;
+    }
+
+    /** Fills order and returns how many slots could be placed; the rest, which feed each other in a
+        loop, follow in number order */
+    static int sortSlots(const SlotLinks& links, std::array<int, 8>& order) noexcept
+    {
+        uint32_t placed = 0;
+        int count = 0;
+        for (bool progress = true; progress;)
+        {
+            progress = false;
+            for (int s = 0; s < 8; ++s)
+            {
+                if ((placed >> s) & 1u) continue;
+
+                bool waiting = false;
+                for (int from = 0; from < 8; ++from)
+                    waiting = waiting || (!((placed >> from) & 1u) && ((links[static_cast<size_t>(from)] >> s) & 1u));
+                if (waiting) continue;
+
+                placed |= 1u << s;
+                order[static_cast<size_t>(count++)] = s;
+                progress = true;
+            }
+        }
+
+        const int sorted = count;
+        for (int s = 0; s < 8; ++s)
+            if (!((placed >> s) & 1u))
+                order[static_cast<size_t>(count++)] = s;
+        return sorted;
+    }
+
+    /** Split Balance: -1 keeps only the Attack stream, 1 only the Body stream, 0 both in full */
+    void applySplitBalance(int numSamples) noexcept
+    {
+        const auto apply = [numSamples](std::vector<float>& left, std::vector<float>& right, float& level, float target)
+        {
+            if (level == 1.0f && target == 1.0f) return;
+
+            const float step = (target - level) / static_cast<float>(numSamples);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                level += step;
+                left[i] *= level;
+                right[i] *= level;
+            }
+            level = target;
+        };
+        apply(transBufferL, transBufferR, smoothedTransLevel, transientAudible ? std::min(1.0f, 1.0f - masterBalance) : 0.0f);
+        apply(sustBufferL, sustBufferR, smoothedSustLevel, sustainAudible ? std::min(1.0f, 1.0f + masterBalance) : 0.0f);
+    }
+
     double currentSampleRate = 48000.0;
     int currentMaxBlockSize = 512;
     int currentEngineMode = 0;
@@ -730,8 +730,14 @@ private:
     std::array<bool, 3> baseFilterSolo = { false, false, false };
     std::array<bool, 3> baseFilterMute = { false, false, false };
 
-    float transGainLinear = 1.0f;
-    float sustGainLinear = 1.0f;
+    float transGainDb = 0.0f;
+    float sustGainDb = 0.0f;
+    float transientPan = 0.0f;
+    float sustainPan = 0.0f;
+    bool transientAudible = true;
+    bool sustainAudible = true;
+    float smoothedTransLevel = 1.0f;
+    float smoothedSustLevel = 1.0f;
 
     std::array<int, 8> slotInputSources;
     std::array<int, 8> slotDestinations;

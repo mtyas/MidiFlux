@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -42,7 +42,7 @@ private:
     FastRandom rng;
     double currentSampleRate = 44100.0;
     // Map input note key -> output mutated note key so Note-Off matches!
-    std::unordered_map<int, int> pitchMap;
+    HeldNoteMap<int> pitchMap;
 };
 
 } // namespace MidiFlux

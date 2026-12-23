@@ -15,6 +15,7 @@ public:
 
     void prepare(double sampleRate, int maxBlockSize) override
     {
+        dryCopy.setSize(2, maxBlockSize);
         currentSampleRate = std::max(1000.0, sampleRate);
         juce::dsp::ProcessSpec spec { currentSampleRate, static_cast<juce::uint32>(maxBlockSize), 2 };
 
@@ -56,8 +57,9 @@ public:
 
         float* channels[2] = { bufferL, bufferR ? bufferR : bufferL };
         juce::AudioBuffer<float> temp(channels, bufferR ? 2 : 1, numSamples);
-        juce::AudioBuffer<float> dryCopy;
-        dryCopy.makeCopyOf(temp);
+        dryCopy.setSize(temp.getNumChannels(), numSamples, false, false, true);
+        for (int ch = 0; ch < temp.getNumChannels(); ++ch)
+            dryCopy.copyFrom(ch, 0, temp, ch, 0, numSamples);
 
         juce::dsp::AudioBlock<float> block(temp);
         juce::dsp::ProcessContextReplacing<float> context(block);
@@ -84,24 +86,26 @@ private:
     {
         const float sr = static_cast<float>(currentSampleRate);
 
-        *b1Filter.state = *juce::dsp::IIR::Coefficients<float>::makeLowShelf(
+        *b1Filter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeLowShelf(
             sr, 100.0f, 0.707f, std::pow(10.0f, g1 * 0.05f));
 
-        *b2Filter.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(
+        *b2Filter.state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
             sr, 350.0f, 1.0f, std::pow(10.0f, g2 * 0.05f));
 
-        *b3Filter.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(
+        *b3Filter.state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
             sr, 1200.0f, 1.0f, std::pow(10.0f, g3 * 0.05f));
 
-        *b4Filter.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(
+        *b4Filter.state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
             sr, 4000.0f, 1.0f, std::pow(10.0f, g4 * 0.05f));
 
-        *b5Filter.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf(
+        *b5Filter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeHighShelf(
             sr, 10000.0f, 0.707f, std::pow(10.0f, g5 * 0.05f));
     }
 
     float g1 = 0.0f, g2 = 0.0f, g3 = 0.0f, g4 = 0.0f, g5 = 0.0f;
     float wetMix = 1.0f;
+
+    juce::AudioBuffer<float> dryCopy;
 
     using FilterType = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
     FilterType b1Filter;

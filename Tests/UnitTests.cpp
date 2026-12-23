@@ -1,9 +1,13 @@
 #include <iostream>
+#include "AllocationCounter.h"
 #include <cassert>
+#include <functional>
 #include <set>
 #include <juce_core/juce_core.h>
 #include "../Source/Common/ScaleTheory.h"
 #include "../Source/Common/MidiBlockFactory.h"
+#include "../Source/Blocks/ChordBlock.h"
+#include "../Source/Common/UserDataFolder.h"
 #include "../Source/Engine/MidiChainProcessor.h"
 #include "../Source/Engine/PresetManager.h"
 #include "../Source/Engine/UndoHistoryManager.h"
@@ -538,9 +542,9 @@ void testRandomizeRackAndVisualFeedback()
 
     // Check DAW playback requirement specifics
     auto arp = MidiBlockFactory::createBlock("arpeggiator");
-    arp->setParameterValue(3, 1.0f); // Sync On
+    arp->setParameterValue(10, 1.0f); // DAW Sync
     assert(arp->requiresDawPlayback() == true);
-    arp->setParameterValue(3, 0.0f); // Sync Off (Free rate)
+    arp->setParameterValue(10, 0.0f); // Key Pressed (free running)
     assert(arp->requiresDawPlayback() == false);
 
     auto euc = MidiBlockFactory::createBlock("euclidean");
@@ -599,21 +603,24 @@ void testScaleProgressionSequencer()
 
     // Test 1/2 bar duration (0.5 bars in 4/4 = 2.0 PPQ)
     prog.clear();
-    prog.addBlock({ 2, Scale_Dorian, 0.5f, "1/2 Bar" });
+    assert(prog.getNumBlocks() == 1); // never left empty
+    prog.setBlock(0, { 2, Scale_Dorian, 0.5f, "1/2 Bar" });
     auto stHalf = prog.getPlaybackState(1.0, 4, 4);
     assert(stHalf.activeBlockIndex == 0);
     assert(std::abs(stHalf.blockProgress - 0.5f) < 0.02f);
 
     // Test 16 bars duration (16.0 bars in 4/4 = 64.0 PPQ)
     prog.clear();
-    prog.addBlock({ 0, Scale_Major, 16.0f, "16 Bars" });
+    assert(prog.getNumBlocks() == 1); // never left empty
+    prog.setBlock(0, { 0, Scale_Major, 16.0f, "16 Bars" });
     auto st16 = prog.getPlaybackState(32.0, 4, 4);
     assert(st16.activeBlockIndex == 0);
     assert(std::abs(st16.blockProgress - 0.5f) < 0.02f);
 
     // Test 3/4 time signature: beatsPerBar = 3.0 PPQ
     prog.clear();
-    prog.addBlock({ 0, Scale_Major, 2.0f, "2 Bars in 3/4" }); // 2 bars * 3 beats = 6.0 PPQ
+    assert(prog.getNumBlocks() == 1); // never left empty
+    prog.setBlock(0, { 0, Scale_Major, 2.0f, "2 Bars in 3/4" }); // 2 bars * 3 beats = 6.0 PPQ
     auto st34 = prog.getPlaybackState(3.0, 3, 4);
     assert(st34.activeBlockIndex == 0);
     assert(std::abs(st34.blockProgress - 0.5f) < 0.02f);
@@ -681,7 +688,7 @@ void testProgressionPresetSavingAndFileIO()
 
     ScaleProgression prog;
     prog.clear();
-    prog.addBlock({ 0, Scale_Major, 4.0f, "C Maj (4b)" });
+    prog.setBlock(0, { 0, Scale_Major, 4.0f, "C Maj (4b)" });
     prog.addBlock({ 7, Scale_Mixolydian, 4.0f, "G Mixo (4b)" });
     assert(prog.getNumBlocks() == 2);
     assert(std::abs(prog.getTotalBars() - 8.0f) < 0.01f);
@@ -921,7 +928,7 @@ void testRoutingAndDelayDecayAndQuarterBar()
     ScaleProgression prog;
     prog.clear();
 
-    prog.addBlock({ 0, Scale_Major, 0.25f, "1/4 Bar C" });
+    prog.setBlock(0, { 0, Scale_Major, 0.25f, "1/4 Bar C" });
     prog.addBlock({ 9, Scale_NaturalMinor, 0.5f, "1/2 Bar Am" });
     prog.setEnabled(true);
     prog.setLoop(true);
@@ -951,11 +958,249 @@ void testRoutingAndDelayDecayAndQuarterBar()
     std::cout << "  -> Routing, Delay Decay 200%, and 1/4 Bar Progression tests passed!" << std::endl;
 }
 
+void testMenusMatchWhatIsPlayed()
+{
+    std::cout << "[TEST] Running menu and factory preset tests..." << std::endl;
+
+    // Every chord in the Type menu, played on C
+    const std::vector<std::pair<juce::String, std::set<int>>> chords = {
+        { "Major", { 0, 4, 7 } }, { "Minor", { 0, 3, 7 } }, { "Dominant 7", { 0, 4, 7, 10 } }, { "Major 7", { 0, 4, 7, 11 } },
+        { "Minor 7", { 0, 3, 7, 10 } }, { "Sus2", { 0, 2, 7 } }, { "Sus4", { 0, 5, 7 } }, { "Diminished", { 0, 3, 6 } },
+        { "9th", { 0, 4, 7, 10, 14 } }, { "Power", { 0, 7, 12 } }
+    };
+    ChordBlock chord;
+    chord.prepare(44100.0, 512);
+    chord.setParameterValue(3, 0.0f); // no strum
+    for (size_t i = 0; i < chords.size(); ++i)
+    {
+        assert(chord.getParameterDef(0).options[i + 1] == chords[i].first);
+        chord.reset();
+        chord.setParameterValue(0, static_cast<float>(i + 1));
+        juce::MidiBuffer in, out;
+        in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0);
+        BlockContext ctx;
+        ctx.numSamples = 512;
+        chord.processBlock(in, out, ctx);
+        std::set<int> played;
+        for (const auto meta : out)
+            if (meta.getMessage().isNoteOn())
+                played.insert(meta.getMessage().getNoteNumber() - 60);
+        assert(played == chords[i].second);
+    }
+
+    // C# in C major: two neighbours are equally close.
+    using Snap = ScaleTheory::SnapDirection;
+    assert(ScaleTheory::quantizeToScale(61, 0, Scale_Major, Snap::Closest) == 60);
+    assert(ScaleTheory::quantizeToScale(61, 0, Scale_Major, Snap::Up) == 62);
+    assert(ScaleTheory::quantizeToScale(61, 0, Scale_Major, Snap::Down) == 60);
+    // D in C minor pentatonic (C Eb F G Bb): Eb is closest, C is below
+    assert(ScaleTheory::quantizeToScale(62, 0, Scale_PentatonicMinor, Snap::Closest) == 63);
+    assert(ScaleTheory::quantizeToScale(62, 0, Scale_PentatonicMinor, Snap::Down) == 60);
+
+    // Every setting in every factory preset exists and is in range, and every preset plays
+    for (const auto& preset : PresetManager::getFactoryPresets())
+    {
+        const auto rack = preset.state.getChildWithName("Blocks");
+        assert(rack.getNumChildren() > 0);
+        for (const auto& saved : rack)
+        {
+            auto block = MidiBlockFactory::createBlock(saved["type"].toString());
+            assert(block != nullptr);
+            for (int p = 0; p < saved.getNumProperties(); ++p)
+            {
+                const auto id = saved.getPropertyName(p).toString();
+                if (id == "type" || id == "bypassed" || id == "routingMode")
+                    continue;
+                bool found = false;
+                for (int i = 0; i < block->getNumParameters(); ++i)
+                {
+                    const auto& def = block->getParameterDef(i);
+                    const float value = static_cast<float>(saved[saved.getPropertyName(p)]);
+                    found = found || (def.id == id && value >= def.minValue && value <= def.maxValue);
+                }
+                if (!found)
+                    std::cout << "  - " << preset.name << ": bad setting " << id << std::endl;
+                assert(found);
+            }
+        }
+
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 512);
+        chain.setState(preset.state);
+        BlockContext ctx;
+        ctx.numSamples = 512;
+        int notes = 0;
+        for (int b = 0; b < 400; ++b)
+        {
+            juce::MidiBuffer midi;
+            if (b == 1)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0);
+            chain.processMidi(midi, ctx);
+            for (const auto meta : midi)
+                notes += meta.getMessage().isNoteOn() ? 1 : 0;
+            ctx.ppqPosition += 512.0 / 44100.0 * 2.0;
+        }
+        std::cout << "  - " << preset.name << ": " << notes << " notes from one held key" << std::endl;
+        assert(notes > 0);
+    }
+    std::cout << "  -> Menus and presets match!" << std::endl;
+}
+
+void testNoStuckNotesWhenRackChanges()
+{
+    std::cout << "[TEST] Running stuck-note tests for rack changes..." << std::endl;
+
+    BlockContext ctx;
+    ctx.numSamples = 512;
+
+    // Plays a note through a +12 transpose, makes a change while it is held, then lets go of the key.
+    // Every note that was started must have been ended.
+    const auto check = [&](const char* name, const std::function<void(MidiChainProcessor&)>& change)
+    {
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 512);
+        chain.addBlock("transpose");
+        chain.getBlock(0)->setParameterValue(0, 12.0f);
+
+        std::set<int> sounding;
+        const auto run = [&](const juce::MidiMessage* msg)
+        {
+            juce::MidiBuffer midi;
+            if (msg != nullptr) midi.addEvent(*msg, 10);
+            chain.processMidi(midi, ctx);
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+                if (m.isNoteOn()) sounding.insert(m.getNoteNumber());
+                else if (m.isNoteOff()) sounding.erase(m.getNoteNumber());
+            }
+        };
+
+        run(nullptr);
+        const auto on = juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100);
+        const auto off = juce::MidiMessage::noteOff(1, 60);
+        run(&on);
+        assert(sounding.count(72) == 1);
+        change(chain);
+        run(nullptr);
+        run(&off);
+        std::cout << "  - " << name << ": " << sounding.size() << " stuck" << std::endl;
+        assert(sounding.empty());
+    };
+
+    check("master bypass", [](auto& c) { c.setMasterBypassed(true); });
+    check("remove block", [](auto& c) { c.removeBlock(0); });
+    check("clear rack", [](auto& c) { c.clearAllBlocks(); });
+    check("bypass block", [](auto& c) { c.getBlock(0)->setBypassed(true); });
+    check("insert transpose", [](auto& c) { c.insertBlock(0, "transpose"); c.getBlock(0)->setParameterValue(0, 7.0f); });
+    check("solo another block", [](auto& c) { c.addBlock("filter"); c.getBlock(1)->setSoloed(true); });
+    check("load state", [](auto& c) { MidiChainProcessor empty; c.setState(empty.getState()); });
+
+    std::cout << "  -> No stuck notes!" << std::endl;
+}
+
+void testEveryBlockUnderStress()
+{
+    std::cout << "[TEST] Running every block with random settings and random notes..." << std::endl;
+
+    juce::Random random(1);
+    int failures = 0;
+    for (const int numSamples : { 64, 512 })
+    {
+        for (const auto& info : MidiBlockFactory::getCatalog())
+        {
+            MidiChainProcessor chain;
+            chain.prepare(44100.0, numSamples);
+            chain.addBlock(info.typeId);
+            auto* block = chain.getBlock(0);
+            chain.getScaleProgression().setEnabled(true);
+
+            BlockContext ctx;
+            ctx.numSamples = numSamples;
+            ctx.isPlaying = true;
+
+            juce::MidiBuffer midi;
+            midi.ensureSize(16384);
+            int allocations = 0, outside = 0;
+            std::set<int> held, sounding;
+
+            const auto process = [&]
+            {
+                {
+                    const AllocationCounter counter;
+                    chain.processMidi(midi, ctx);
+                    allocations += counter.count();
+                }
+                for (const auto meta : midi)
+                {
+                    const auto msg = meta.getMessage();
+                    outside += (meta.samplePosition < 0 || meta.samplePosition >= numSamples) ? 1 : 0;
+                    if (msg.isNoteOn())       sounding.insert(msg.getChannel() * 128 + msg.getNoteNumber());
+                    else if (msg.isNoteOff()) sounding.erase(msg.getChannel() * 128 + msg.getNoteNumber());
+                }
+                ctx.ppqPosition += numSamples / 44100.0 * 2.0;
+            };
+
+            for (int i = 0; i < 3000; ++i)
+            {
+                if (i % 40 == 0 && block->getNumParameters() > 0)
+                {
+                    const int p = random.nextInt(block->getNumParameters());
+                    const auto& def = block->getParameterDef(p);
+                    block->setParameterValue(p, def.minValue + random.nextFloat() * (def.maxValue - def.minValue));
+                }
+                midi.clear();
+                if (i % 4 == 0)
+                {
+                    const int note = 40 + random.nextInt(40);
+                    if (held.insert(note).second)
+                        midi.addEvent(juce::MidiMessage::noteOn(1, note, (juce::uint8) 100), random.nextInt(numSamples));
+                    else if (held.erase(note) > 0)
+                        midi.addEvent(juce::MidiMessage::noteOff(1, note), random.nextInt(numSamples));
+                    midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, random.nextInt(128)), random.nextInt(numSamples));
+                }
+                process();
+            }
+
+            // Let go of every key and wait for echoes and rolls to finish
+            if (info.typeId == "arpeggiator")
+                block->setParameterValue(9, 0.0f); // Hold off
+            midi.clear();
+            for (const int note : held)
+                midi.addEvent(juce::MidiMessage::noteOff(1, note), 0);
+            process();
+            for (int i = 0; i < 20 * 44100 / numSamples; ++i)
+            {
+                midi.clear();
+                process();
+            }
+
+            if (allocations + outside + (int) sounding.size() > 0)
+                std::cout << "  - " << info.typeId << " (" << numSamples << " samples): " << allocations << " allocations, "
+                          << outside << " events outside the buffer, " << sounding.size() << " stuck notes" << std::endl;
+            failures += (allocations + outside + (int) sounding.size() > 0) ? 1 : 0;
+        }
+    }
+    assert(failures == 0);
+    std::cout << "  -> All blocks pass!" << std::endl;
+}
+
 int main()
 {
     std::cout << "========================================" << std::endl;
     std::cout << "  MidiFlux Automated Verification Suite  " << std::endl;
     std::cout << "========================================" << std::endl;
+
+    // Presets and mappings go to a temporary folder, never to the user's own
+    userDataFolder() = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                           .getNonexistentChildFile("MidiFluxTests", "");
+
+    // A preset file from the version before the factory presets were extended
+    userDataFolder().createDirectory();
+    userDataFolder().getChildFile("UserPresets.xml").replaceWithText(
+        "<MidiFluxPresets><Preset name=\"Mine\" isFactory=\"0\"><MidiFluxState rootKey=\"3\"/></Preset></MidiFluxPresets>");
+    assert(PresetManager::getPresets().front().name == "Mine");
+    assert(PresetManager::getPresets().size() == PresetManager::getFactoryPresets().size() + 1);
 
     testScaleTheory();
     testChordInversions();
@@ -971,7 +1216,12 @@ int main()
     testMidiLearn();
     testRoutingAndDelayDecayAndQuarterBar();
 
-    std::cout << "\n>>> ALL 13 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
+    testMenusMatchWhatIsPlayed();
+    testNoStuckNotesWhenRackChanges();
+    testEveryBlockUnderStress();
+
+    std::cout << "\n>>> ALL 16 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
+    userDataFolder().deleteRecursively();
     return 0;
 }
 

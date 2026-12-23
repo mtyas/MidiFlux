@@ -2,10 +2,12 @@
 
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
+#include <atomic>
 #include <vector>
 #include <cmath>
 #include <algorithm>
 #include "ScaleTheory.h"
+#include "UserDataFolder.h"
 
 namespace MidiFlux
 {
@@ -40,12 +42,11 @@ public:
 
     void loadDefaultProgression()
     {
-        blocks.clear();
         // Default: classic 4-chord progression, 2 bars each (8 bars total)
-        blocks.push_back({ 0, Scale_Major,        2.0f, "I - C Maj" });
-        blocks.push_back({ 7, Scale_Major,        2.0f, "V - G Maj" });
-        blocks.push_back({ 9, Scale_NaturalMinor, 2.0f, "vi - A Min" });
-        blocks.push_back({ 5, Scale_Major,        2.0f, "IV - F Maj" });
+        replaceBlocks({ { 0, Scale_Major,        2.0f, "I - C Maj" },
+                        { 7, Scale_Major,        2.0f, "V - G Maj" },
+                        { 9, Scale_NaturalMinor, 2.0f, "vi - A Min" },
+                        { 5, Scale_Major,        2.0f, "IV - F Maj" } });
         enabled = false;
         loop = true;
     }
@@ -60,61 +61,59 @@ public:
 
     ScaleSeqBlock getBlock(int index) const
     {
-        if (index >= 0 && index < static_cast<int>(blocks.size()))
-            return blocks[index];
+        if (isValidIndex(index))
+            return blocks[static_cast<size_t>(index)];
         return { 0, 0, 1.0f, "" };
     }
 
     void setBlock(int index, const ScaleSeqBlock& b)
     {
-        if (index >= 0 && index < static_cast<int>(blocks.size()))
-            blocks[index] = b;
+        if (isValidIndex(index))
+            edit([&](auto& list) { list[static_cast<size_t>(index)] = b; });
     }
 
     void addBlock(const ScaleSeqBlock& b)
     {
-        blocks.push_back(b);
+        edit([&](auto& list) { list.push_back(b); });
     }
 
     void insertBlock(int index, const ScaleSeqBlock& b)
     {
-        if (index >= 0 && index <= static_cast<int>(blocks.size()))
-            blocks.insert(blocks.begin() + index, b);
+        if (isValidIndex(index))
+            edit([&](auto& list) { list.insert(list.begin() + index, b); });
         else
-            blocks.push_back(b);
+            addBlock(b);
     }
 
     void removeBlock(int index)
     {
-        if (index >= 0 && index < static_cast<int>(blocks.size()) && blocks.size() > 1)
-            blocks.erase(blocks.begin() + index);
+        if (isValidIndex(index) && blocks.size() > 1)
+            edit([&](auto& list) { list.erase(list.begin() + index); });
     }
 
     void duplicateBlock(int index)
     {
-        if (index >= 0 && index < static_cast<int>(blocks.size()))
-        {
-            auto b = blocks[index];
-            blocks.insert(blocks.begin() + index + 1, b);
-        }
+        if (isValidIndex(index))
+            insertBlock(index + 1, getBlock(index));
     }
 
     void moveBlock(int fromIndex, int toIndex)
     {
-        if (fromIndex >= 0 && fromIndex < static_cast<int>(blocks.size())
-            && toIndex >= 0 && toIndex < static_cast<int>(blocks.size())
-            && fromIndex != toIndex)
+        if (isValidIndex(fromIndex) && isValidIndex(toIndex) && fromIndex != toIndex)
         {
-            auto b = blocks[fromIndex];
-            blocks.erase(blocks.begin() + fromIndex);
-            blocks.insert(blocks.begin() + toIndex, b);
+            edit([&](auto& list)
+            {
+                const auto b = list[static_cast<size_t>(fromIndex)];
+                list.erase(list.begin() + fromIndex);
+                list.insert(list.begin() + toIndex, b);
+            });
         }
     }
 
+    /** Leaves one default block: a progression always has at least one */
     void clear()
     {
-        blocks.clear();
-        blocks.push_back({ 0, Scale_Major, 2.0f, "C Maj" });
+        replaceBlocks({ { 0, Scale_Major, 2.0f, "C Maj" } });
     }
 
     float getTotalBars() const
@@ -127,6 +126,8 @@ public:
 
     PlaybackState getPlaybackState(double ppqPosition, int timeSigNumerator, int timeSigDenominator) const
     {
+        const juce::SpinLock::ScopedLockType sl(blocksLock);
+
         PlaybackState state;
         if (blocks.empty())
             return state;
@@ -188,64 +189,65 @@ public:
 
     void loadPresetProgression(int presetIndex)
     {
-        blocks.clear();
+        std::vector<ScaleSeqBlock> list;
         switch (presetIndex)
         {
             case 0: // Pop 4-Chords (C - G - Am - F)
-                blocks.push_back({ 0, Scale_Major,        2.0f, "I - C Maj" });
-                blocks.push_back({ 7, Scale_Major,        2.0f, "V - G Maj" });
-                blocks.push_back({ 9, Scale_NaturalMinor, 2.0f, "vi - A Min" });
-                blocks.push_back({ 5, Scale_Major,        2.0f, "IV - F Maj" });
+                list.push_back({ 0, Scale_Major,        2.0f, "I - C Maj" });
+                list.push_back({ 7, Scale_Major,        2.0f, "V - G Maj" });
+                list.push_back({ 9, Scale_NaturalMinor, 2.0f, "vi - A Min" });
+                list.push_back({ 5, Scale_Major,        2.0f, "IV - F Maj" });
                 break;
 
             case 1: // Jazz Turnaround ii - V - I - VI
-                blocks.push_back({ 2, Scale_Dorian,       1.0f, "ii - D Dor" });
-                blocks.push_back({ 7, Scale_Mixolydian,   1.0f, "V - G Mixo" });
-                blocks.push_back({ 0, Scale_Major,        1.0f, "I - C Maj" });
-                blocks.push_back({ 9, Scale_HarmonicMinor,1.0f, "VI - A Harm" });
+                list.push_back({ 2, Scale_Dorian,       1.0f, "ii - D Dor" });
+                list.push_back({ 7, Scale_Mixolydian,   1.0f, "V - G Mixo" });
+                list.push_back({ 0, Scale_Major,        1.0f, "I - C Maj" });
+                list.push_back({ 9, Scale_HarmonicMinor,1.0f, "VI - A Harm" });
                 break;
 
             case 2: // Cinematic Dark Hero (Am - F - C - G)
-                blocks.push_back({ 9, Scale_NaturalMinor, 4.0f, "i - A Min" });
-                blocks.push_back({ 5, Scale_Lydian,       4.0f, "VI - F Lyd" });
-                blocks.push_back({ 0, Scale_Major,        4.0f, "III - C Maj" });
-                blocks.push_back({ 7, Scale_Mixolydian,   4.0f, "VII - G Mix" });
+                list.push_back({ 9, Scale_NaturalMinor, 4.0f, "i - A Min" });
+                list.push_back({ 5, Scale_Lydian,       4.0f, "VI - F Lyd" });
+                list.push_back({ 0, Scale_Major,        4.0f, "III - C Maj" });
+                list.push_back({ 7, Scale_Mixolydian,   4.0f, "VII - G Mix" });
                 break;
 
             case 3: // 12-Bar Blues in E
-                blocks.push_back({ 4, Scale_Blues, 4.0f, "I - E Blues (4b)" });
-                blocks.push_back({ 9, Scale_Blues, 2.0f, "IV - A Blues (2b)" });
-                blocks.push_back({ 4, Scale_Blues, 2.0f, "I - E Blues (2b)" });
-                blocks.push_back({ 11,Scale_Blues, 1.0f, "V - B Blues (1b)" });
-                blocks.push_back({ 9, Scale_Blues, 1.0f, "IV - A Blues (1b)" });
-                blocks.push_back({ 4, Scale_Blues, 2.0f, "I - E Blues (2b)" });
+                list.push_back({ 4, Scale_Blues, 4.0f, "I - E Blues (4b)" });
+                list.push_back({ 9, Scale_Blues, 2.0f, "IV - A Blues (2b)" });
+                list.push_back({ 4, Scale_Blues, 2.0f, "I - E Blues (2b)" });
+                list.push_back({ 11,Scale_Blues, 1.0f, "V - B Blues (1b)" });
+                list.push_back({ 9, Scale_Blues, 1.0f, "IV - A Blues (1b)" });
+                list.push_back({ 4, Scale_Blues, 2.0f, "I - E Blues (2b)" });
                 break;
 
             case 4: // Modal Odyssey
-                blocks.push_back({ 2, Scale_Dorian,       2.0f, "D Dorian" });
-                blocks.push_back({ 7, Scale_Mixolydian,   2.0f, "G Mixolydian" });
-                blocks.push_back({ 0, Scale_Lydian,       2.0f, "C Lydian" });
-                blocks.push_back({ 4, Scale_Phrygian,     2.0f, "E Phrygian" });
+                list.push_back({ 2, Scale_Dorian,       2.0f, "D Dorian" });
+                list.push_back({ 7, Scale_Mixolydian,   2.0f, "G Mixolydian" });
+                list.push_back({ 0, Scale_Lydian,       2.0f, "C Lydian" });
+                list.push_back({ 4, Scale_Phrygian,     2.0f, "E Phrygian" });
                 break;
 
             case 5: // Neo-Soul Journey
-                blocks.push_back({ 5, Scale_Major,        2.0f, "F Maj" });
-                blocks.push_back({ 4, Scale_NaturalMinor, 2.0f, "E Min" });
-                blocks.push_back({ 2, Scale_NaturalMinor, 2.0f, "D Min" });
-                blocks.push_back({ 0, Scale_Major,        2.0f, "C Maj" });
+                list.push_back({ 5, Scale_Major,        2.0f, "F Maj" });
+                list.push_back({ 4, Scale_NaturalMinor, 2.0f, "E Min" });
+                list.push_back({ 2, Scale_NaturalMinor, 2.0f, "D Min" });
+                list.push_back({ 0, Scale_Major,        2.0f, "C Maj" });
                 break;
 
             default:
                 loadDefaultProgression();
-                break;
+                return;
         }
+        replaceBlocks(std::move(list));
     }
 
     juce::ValueTree getState() const
     {
         juce::ValueTree tree("ScaleProgression");
-        tree.setProperty("enabled", enabled, nullptr);
-        tree.setProperty("loop", loop, nullptr);
+        tree.setProperty("enabled", enabled.load(), nullptr);
+        tree.setProperty("loop", loop.load(), nullptr);
 
         for (const auto& b : blocks)
         {
@@ -269,7 +271,7 @@ public:
         if (tree.hasProperty("loop"))
             loop = static_cast<bool>(tree.getProperty("loop"));
 
-        blocks.clear();
+        std::vector<ScaleSeqBlock> list;
         for (int i = 0; i < tree.getNumChildren(); ++i)
         {
             auto c = tree.getChild(i);
@@ -280,16 +282,17 @@ public:
                 b.scaleType = static_cast<int>(c.getProperty("scaleType", 0));
                 b.bars = static_cast<float>(c.getProperty("bars", 1.0f));
                 b.label = c.getProperty("label", "").toString();
-                blocks.push_back(b);
+                list.push_back(b);
             }
         }
+        replaceBlocks(std::move(list));
     }
 
     const std::vector<ScaleSeqBlock>& getAllBlocks() const { return blocks; }
     void setAllBlocks(const std::vector<ScaleSeqBlock>& newBlocks)
     {
         if (!newBlocks.empty())
-            blocks = newBlocks;
+            replaceBlocks(newBlocks);
     }
 
     bool saveToFile(const juce::File& file) const
@@ -355,8 +358,7 @@ public:
 private:
     static juce::File getUserProgressionsFile()
     {
-        auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                        .getChildFile("mtyas").getChildFile("MidiFlux");
+        const auto dir = userDataFolder();
         dir.createDirectory();
         return dir.getChildFile("UserProgressions.xml");
     }
@@ -419,9 +421,28 @@ private:
         }
     }
 
+    bool isValidIndex(int index) const { return index >= 0 && index < static_cast<int>(blocks.size()); }
+
+    template <typename Change>
+    void edit(Change&& change)
+    {
+        auto list = blocks;
+        change(list);
+        replaceBlocks(std::move(list));
+    }
+
+    /** The audio thread reads the list while the UI edits it. The new list is prepared beforehand, so the
+        lock is only held for the swap. */
+    void replaceBlocks(std::vector<ScaleSeqBlock> newBlocks)
+    {
+        const juce::SpinLock::ScopedLockType sl(blocksLock);
+        blocks.swap(newBlocks);
+    }
+
+    mutable juce::SpinLock blocksLock;
     std::vector<ScaleSeqBlock> blocks;
-    bool enabled = false;
-    bool loop = true;
+    std::atomic<bool> enabled{ false };
+    std::atomic<bool> loop{ true };
 };
 
 } // namespace MidiFlux

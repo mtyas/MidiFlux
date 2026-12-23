@@ -66,6 +66,7 @@ void MidiFluxAudioProcessor::injectVirtualMidi(const juce::MidiMessage& msg)
 
 void MidiFluxAudioProcessor::triggerPanic()
 {
+    chain.releaseHeldNotes();
     std::lock_guard<std::mutex> lock(virtualMidiMutex);
     for (int ch = 1; ch <= 16; ++ch)
     {

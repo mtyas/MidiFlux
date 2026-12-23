@@ -28,8 +28,8 @@ public:
     {
         currentSampleRate = std::max(1000.0, sampleRate);
         
-        // Lookahead buffer: ~3ms max lookahead (192 samples at 48kHz, up to 768 at 192kHz)
-        maxLookaheadSamples = static_cast<int>(currentSampleRate * 0.005) + 8;
+        // Lookahead buffer: 10 ms, the top of the Lookahead control
+        maxLookaheadSamples = static_cast<int>(currentSampleRate * 0.010) + 8;
         lookaheadBufferL.assign(maxLookaheadSamples, 0.0f);
         lookaheadBufferR.assign(maxLookaheadSamples, 0.0f);
         lookaheadWritePos = 0;
@@ -79,6 +79,8 @@ public:
 
         updateCoefficients();
     }
+
+    int getMaxLookaheadSamples() const noexcept { return maxLookaheadSamples - 1; }
 
     int getLatencySamples() const noexcept
     {

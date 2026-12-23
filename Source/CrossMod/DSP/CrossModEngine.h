@@ -2,6 +2,7 @@
 
 #include <array>
 #include <vector>
+#include <utility>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "CrossModVoice.h"
 #include "LFO.h"
@@ -26,6 +27,8 @@ public:
         lfo1.setSampleRate(sampleRate);
         lfo2.setSampleRate(sampleRate);
         fxChain.prepare(sampleRate);
+        noteStack.reserve(128);
+        monoScratch.assign((size_t) std::max(1, maxBlockSize), 0.0f);
         reset();
     }
 
@@ -36,6 +39,13 @@ public:
             voice.reset();
         }
         noteStack.clear();
+        sustainPedal = false;
+        sustainedNotes.fill(false);
+
+        for (int i = 0; i < NUM_VOICES; ++i)
+            voices[i].setSeed(0x9e3779b9u * (uint32_t) (i + 3));
+        lfo1.setSeed(0x51ed270bu);
+        lfo2.setSeed(0xa3b195c5u);
         lfo1.resetPhase();
         lfo2.resetPhase();
         fxChain.reset();
@@ -57,6 +67,26 @@ public:
         }
     }
 
+    /** Settings that take effect when a note starts. Call before passing on the block's notes. */
+    void setNoteStartParameters(VoiceMode mode, float glide1Sec, float glide2Sec, bool retrigLfo1, bool retrigLfo2)
+    {
+        setVoiceMode(mode);
+        currentGlide1Sec = glide1Sec;
+        currentGlide2Sec = glide2Sec;
+        lfo1Retrig = retrigLfo1;
+        lfo2Retrig = retrigLfo2;
+    }
+
+    void setSustainPedal(bool down)
+    {
+        sustainPedal = down;
+        if (down) return;
+
+        for (int note = 0; note < 128; ++note)
+            if (std::exchange(sustainedNotes[(size_t) note], false))
+                releaseNote(note);
+    }
+
     void noteOn(int midiNote, float velocity)
     {
         if (velocity <= 0.001f)
@@ -64,6 +94,8 @@ public:
             noteOff(midiNote);
             return;
         }
+
+        sustainedNotes[(size_t) (midiNote & 127)] = false;
 
         // LFO retriggering
         if (lfo1Retrig) lfo1.resetPhase();
@@ -113,6 +145,14 @@ public:
     }
 
     void noteOff(int midiNote)
+    {
+        if (sustainPedal)
+            sustainedNotes[(size_t) (midiNote & 127)] = true;
+        else
+            releaseNote(midiNote);
+    }
+
+    void releaseNote(int midiNote)
     {
         if (currentVoiceMode == VoiceMode::Mono)
         {
@@ -164,6 +204,8 @@ public:
         {
             voice.noteOff();
         }
+        sustainPedal = false;
+        sustainedNotes.fill(false);
         noteStack.clear();
     }
 
@@ -231,12 +273,13 @@ public:
         lfo2.setBpmAndSync(currentBpm, lfo2Sync, lfo2SyncRate);
 
         int numSamples = buffer.getNumSamples();
+        if (numSamples <= 0) return;
+
         float* channelDataL = buffer.getWritePointer(0);
         float* channelDataR = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : nullptr;
 
         // Track active voice indices for voice-crossmod ring / unison
-        std::vector<int> activeIndices;
-        activeIndices.reserve(NUM_VOICES);
+        ActiveVoices activeIndices;
 
         for (int sample = 0; sample < numSamples; ++sample)
         {
@@ -499,8 +542,10 @@ public:
         }
         else
         {
-            std::vector<float> dummyR(numSamples, 0.0f);
-            fxChain.process(channelDataL, dummyR.data(), numSamples,
+            if ((int) monoScratch.size() < numSamples)
+                monoScratch.resize((size_t) numSamples); // only if the host exceeds its own maximum
+            std::copy_n(channelDataL, numSamples, monoScratch.data());
+            fxChain.process(channelDataL, monoScratch.data(), numSamples,
                             fxOrder,
                             modType, effModRate, effModDepth, effModFeedback, effModMix,
                             delayType, effDelayTime, effDelayFeedback, effDelayTone, effDelayMix,
@@ -569,6 +614,26 @@ public:
     }
 
 private:
+    /** Fixed-size list of the voices sounding right now */
+    struct ActiveVoices
+    {
+        void clear() noexcept { count = 0; }
+        void push_back(int voice) noexcept { index[count++] = voice; }
+        bool empty() const noexcept { return count == 0; }
+        size_t size() const noexcept { return count; }
+        int back() const noexcept { return index[count - 1]; }
+        int operator[](size_t i) const noexcept { return index[i]; }
+        const int* begin() const noexcept { return index.data(); }
+        const int* end() const noexcept { return index.data() + count; }
+
+        std::array<int, NUM_VOICES> index {};
+        size_t count = 0;
+    };
+
+    bool sustainPedal = false;
+    std::array<bool, 128> sustainedNotes {};
+    std::vector<float> monoScratch;
+
     void removeFromNoteStack(int midiNote)
     {
         noteStack.erase(

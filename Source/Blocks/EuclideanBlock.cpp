@@ -13,8 +13,8 @@ void EuclideanBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     reset();
-    heldNotes.reserve(32);
-    activeNotes.reserve(64);
+    heldNotes.reserve(256);
+    activeNotes.reserve(512);
 }
 
 void EuclideanBlock::reset()

@@ -136,6 +136,8 @@ HeaderComponent::HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& 
 
 HeaderComponent::~HeaderComponent()
 {
+    // The processor outlives this window: don't leave it calling into a deleted component
+    undoHistory.onHistoryChanged = nullptr;
 }
 
 void HeaderComponent::updateUndoRedoButtons()

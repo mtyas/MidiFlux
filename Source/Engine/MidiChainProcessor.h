@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <bitset>
 #include "../Common/MidiBlock.h"
 #include "../Common/MidiBlockFactory.h"
 #include "../Common/ScaleProgression.h"
@@ -30,6 +32,9 @@ public:
     void prepare(double sampleRate, int maxSamplesPerBlock);
     void reset();
     void panic(juce::MidiBuffer& outBuffer);
+
+    /** Ends every sounding note at the start of the next block */
+    void releaseHeldNotes() noexcept { heldNotesReleaseRequested.store(true); }
 
     // Audio thread processing
     void processMidi(juce::MidiBuffer& midiBuffer, BlockContext ctx);
@@ -78,7 +83,7 @@ public:
     std::function<void()> onChainModified;
 
 private:
-    std::recursive_mutex chainMutex;
+    mutable std::recursive_mutex chainMutex;
     std::vector<std::unique_ptr<MidiBlock>> blocks;
 
     MidiLearnManager midiLearnManager;
@@ -104,6 +109,16 @@ private:
     juce::MidiBuffer mainInputBuffer;
     juce::MidiBuffer currentChainBuffer;
     juce::MidiBuffer nextBlockBuffer;
+    juce::MidiBuffer deferredInput;
+    juce::MidiBuffer outputBuffer;
+
+    // Notes this plugin has started and not yet ended, per channel
+    std::array<std::bitset<128>, 16> soundingNotes;
+    std::atomic<bool> heldNotesReleaseRequested{ false };
+    uint64_t lastRoutingSignature = 0;
+
+    uint64_t getRoutingSignature() const noexcept;
+    void finishOutput(juce::MidiBuffer& midiBuffer, const juce::MidiBuffer& output, bool releaseHeldNotes);
 
     void pushActivityEvent(int note, uint8_t vel, bool isNoteOn, bool isOutput);
 };

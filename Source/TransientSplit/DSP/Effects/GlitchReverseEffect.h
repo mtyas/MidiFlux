@@ -90,7 +90,7 @@ public:
             if (++timer >= sliceSamples)
             {
                 timer = 0;
-                const float jitter = (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX) - 0.5f) * jitterAmount * 0.3f;
+                const float jitter = (random.nextFloat() - 0.5f) * jitterAmount * 0.3f;
                 sliceStartPos = writePos;
                 readPos = static_cast<float>(sliceStartPos + sliceSamples) * (1.0f + jitter);
             }

@@ -2,89 +2,130 @@
 
 MidiLearnManager::MidiLearnManager()
 {
+    for (auto& slot : slots)
+        slot.store(UNMAPPED);
+}
+
+void MidiLearnManager::attach(juce::AudioProcessorValueTreeState& apvts)
+{
+    if (attachedTo == &apvts) return;
+
+    attachedTo = &apvts;
+    params.clear();
+    for (auto* p : apvts.processor.getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p))
+            if (params.size() < static_cast<size_t>(MAX_PARAMS))
+                params.push_back(ranged);
+
+    const auto waiting = std::exchange(pending, {});
+    for (const auto& m : waiting)
+        store(m.paramID, m.cc, m.channel);
+
+    if (unresolvedTarget.isNotEmpty())
+    {
+        learningTarget.store(indexOf(unresolvedTarget));
+        unresolvedTarget.clear();
+    }
+}
+
+int MidiLearnManager::indexOf(const juce::String& paramID) const
+{
+    for (size_t i = 0; i < params.size(); ++i)
+        if (params[i]->paramID == paramID)
+            return static_cast<int>(i);
+    return -1;
+}
+
+void MidiLearnManager::store(const juce::String& paramID, int cc, int channel)
+{
+    if (paramID.isEmpty() || cc < 0 || cc > 127 || channel < 0 || channel > 16) return;
+
+    if (attachedTo == nullptr)
+    {
+        pending.push_back({ paramID, channel, cc });
+        return;
+    }
+
+    if (const int index = indexOf(paramID); index >= 0)
+        slots[static_cast<size_t>(index)].store(pack(cc, channel));
 }
 
 void MidiLearnManager::startLearning(const juce::String& paramID)
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    learningTargetParam = paramID;
+    learningTarget.store(indexOf(paramID));
+    unresolvedTarget = (attachedTo == nullptr) ? paramID : juce::String();
     learningActive.store(true, std::memory_order_release);
-    notifyChanged();
 }
 
 void MidiLearnManager::cancelLearning()
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    learningTargetParam.clear();
     learningActive.store(false, std::memory_order_release);
-    notifyChanged();
+    learningTarget.store(-1);
+    unresolvedTarget.clear();
 }
 
 bool MidiLearnManager::isLearningParam(const juce::String& paramID) const
 {
-    if (!learningActive.load(std::memory_order_acquire))
-        return false;
-
-    const juce::SpinLock::ScopedLockType sl(lock);
-    return learningTargetParam == paramID;
+    return learningActive.load(std::memory_order_acquire) && paramID.isNotEmpty() && getLearningParamID() == paramID;
 }
 
 juce::String MidiLearnManager::getLearningParamID() const
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    return learningTargetParam;
+    const int target = learningTarget.load();
+    return target >= 0 ? params[static_cast<size_t>(target)]->paramID : unresolvedTarget;
 }
 
 void MidiLearnManager::setMapping(const juce::String& paramID, int cc, int channel)
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
+    cc = juce::jlimit(0, 127, cc);
+    channel = juce::jlimit(0, 16, channel);
 
-    // Remove any existing mapping for this parameter or this CC
-    mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-        [&](const MidiMapping& m) {
-            return m.paramID == paramID || (m.cc == cc && (m.channel == channel || m.channel == 0 || channel == 0));
-        }), mappings.end());
-
-    MidiMapping newMap;
-    newMap.paramID = paramID;
-    newMap.cc = juce::jlimit(0, 127, cc);
-    newMap.channel = juce::jlimit(0, 16, channel);
-    mappings.push_back(newMap);
-
-    notifyChanged();
+    // A controller drives one parameter, and a parameter follows one controller
+    removeMappingForParam(paramID);
+    removeMappingForCC(cc, channel);
+    store(paramID, cc, channel);
 }
 
 void MidiLearnManager::removeMappingForParam(const juce::String& paramID)
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-        [&](const MidiMapping& m) { return m.paramID == paramID; }), mappings.end());
-    notifyChanged();
+    if (const int index = indexOf(paramID); index >= 0)
+        slots[static_cast<size_t>(index)].store(UNMAPPED);
+    std::erase_if(pending, [&](const MidiMapping& m) { return m.paramID == paramID; });
+}
+
+void MidiLearnManager::unmapController(int cc, int channel) noexcept
+{
+    for (auto& slot : slots)
+    {
+        const int packed = slot.load();
+        if (packed == UNMAPPED || packed % 128 != cc) continue;
+
+        const int mappedChannel = packed / 128;
+        if (channel == 0 || mappedChannel == 0 || mappedChannel == channel)
+            slot.store(UNMAPPED);
+    }
 }
 
 void MidiLearnManager::removeMappingForCC(int cc, int channel)
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-        [&](const MidiMapping& m) {
-            return m.cc == cc && (m.channel == channel || channel == 0 || m.channel == 0);
-        }), mappings.end());
-    notifyChanged();
+    unmapController(cc, channel);
+    std::erase_if(pending, [&](const MidiMapping& m)
+    {
+        return m.cc == cc && (channel == 0 || m.channel == 0 || m.channel == channel);
+    });
 }
 
 void MidiLearnManager::clearAllMappings()
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.clear();
-    learningActive.store(false, std::memory_order_release);
-    learningTargetParam.clear();
-    notifyChanged();
+    for (auto& slot : slots)
+        slot.store(UNMAPPED);
+    pending.clear();
+    cancelLearning();
 }
 
 bool MidiLearnManager::getMappingForParam(const juce::String& paramID, int& outCC, int& outChannel) const
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    for (const auto& m : mappings)
+    for (const auto& m : getAllMappings())
     {
         if (m.paramID == paramID)
         {
@@ -98,109 +139,75 @@ bool MidiLearnManager::getMappingForParam(const juce::String& paramID, int& outC
 
 std::vector<MidiMapping> MidiLearnManager::getAllMappings() const
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    return mappings;
+    auto result = pending;
+    for (size_t i = 0; i < params.size(); ++i)
+        if (const int packed = slots[i].load(); packed != UNMAPPED)
+            result.push_back({ params[i]->paramID, packed / 128, packed % 128 });
+    return result;
 }
 
 void MidiLearnManager::processMidiController(const juce::MidiMessage& msg, juce::AudioProcessorValueTreeState& apvts)
 {
-    if (!msg.isController())
-        return;
+    if (!msg.isController()) return;
 
-    int cc = msg.getControllerNumber();
-    int channel = msg.getChannel();
-    float normalizedVal = msg.getControllerValue() / 127.0f;
+    // Already done in the plugin; only unit tests get here without attaching first
+    if (attachedTo != &apvts) attach(apvts);
 
-    // Check if learning mode is active
+    const int cc = msg.getControllerNumber();
+
+    // Channel mode messages (all notes off, all sound off, ...) are never mapped
+    if (cc >= 120) return;
+
     if (learningActive.load(std::memory_order_acquire))
     {
-        juce::String targetParam;
+        const int target = learningTarget.load();
+        if (target >= 0)
         {
-            const juce::SpinLock::ScopedLockType sl(lock);
-            targetParam = learningTargetParam;
-            learningTargetParam.clear();
+            unmapController(cc, 0);
+            slots[static_cast<size_t>(target)].store(pack(cc, 0)); // 0 = omni
+            learningTarget.store(-1);
             learningActive.store(false, std::memory_order_release);
-
-            if (targetParam.isNotEmpty())
-            {
-                // Remove old mappings for this param or CC
-                mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-                    [&](const MidiMapping& m) {
-                        return m.paramID == targetParam || m.cc == cc;
-                    }), mappings.end());
-
-                MidiMapping newMap;
-                newMap.paramID = targetParam;
-                newMap.cc = cc;
-                newMap.channel = 0; // Omni by default for learned CC
-                mappings.push_back(newMap);
-            }
         }
-
-        if (targetParam.isNotEmpty())
-        {
-            if (auto* param = apvts.getParameter(targetParam))
-            {
-                param->setValueNotifyingHost(normalizedVal);
-            }
-            notifyChanged();
-        }
-        return;
     }
 
-    // Normal controller processing: search mappings
-    const juce::SpinLock::ScopedLockType sl(lock);
-    for (const auto& m : mappings)
+    const int omni = pack(cc, 0);
+    const int onChannel = pack(cc, msg.getChannel());
+    const float value = static_cast<float>(msg.getControllerValue()) / 127.0f;
+
+    for (size_t i = 0; i < params.size(); ++i)
     {
-        if (m.cc == cc && (m.channel == 0 || m.channel == channel))
-        {
-            if (auto* param = apvts.getParameter(m.paramID))
-            {
-                param->setValueNotifyingHost(normalizedVal);
-            }
-        }
+        const int packed = slots[i].load(std::memory_order_relaxed);
+        if (packed == omni || packed == onChannel)
+            params[i]->setValueNotifyingHost(value);
     }
 }
 
 void MidiLearnManager::saveToXml(juce::XmlElement& xml) const
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    auto* mappingsElem = xml.createNewChildElement("MidiMappings");
-    for (const auto& m : mappings)
+    auto* root = xml.createNewChildElement("MidiMappings");
+    for (const auto& m : getAllMappings())
     {
-        auto* child = mappingsElem->createNewChildElement("Mapping");
+        auto* child = root->createNewChildElement("Mapping");
         child->setAttribute("paramID", m.paramID);
-        child->setAttribute("cc", m.cc);
         child->setAttribute("channel", m.channel);
+        child->setAttribute("cc", m.cc);
     }
 }
 
 void MidiLearnManager::loadFromXml(const juce::XmlElement& xml)
 {
-    const auto* mappingsElem = xml.getChildByName("MidiMappings");
-    if (mappingsElem == nullptr)
-        return;
+    // Projects saved by earlier versions can hold several copies; the last one is the newest
+    const juce::XmlElement* root = nullptr;
+    for (auto* child : xml.getChildWithTagNameIterator("MidiMappings"))
+        root = child;
+    if (root == nullptr) return; // saved before MIDI learn existed: keep the current map
 
-    const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.clear();
+    for (auto& slot : slots)
+        slot.store(UNMAPPED);
+    pending.clear();
 
-    for (auto* child : mappingsElem->getChildIterator())
-    {
-        if (child->hasTagName("Mapping"))
-        {
-            MidiMapping m;
-            m.paramID = child->getStringAttribute("paramID");
-            m.cc = child->getIntAttribute("cc", 0);
-            m.channel = child->getIntAttribute("channel", 0);
-
-            if (m.paramID.isNotEmpty() && m.cc >= 0 && m.cc <= 127)
-            {
-                mappings.push_back(m);
-            }
-        }
-    }
-
-    notifyChanged();
+    for (auto* child : root->getChildWithTagNameIterator("Mapping"))
+        store(child->getStringAttribute("paramID"), child->getIntAttribute("cc", 0), child->getIntAttribute("channel", 0));
 }
 
 juce::File MidiLearnManager::getDefaultMappingsFile()
@@ -224,27 +231,7 @@ void MidiLearnManager::saveDefaultMapToFile()
 void MidiLearnManager::loadDefaultMapFromFile()
 {
     auto file = getDefaultMappingsFile();
-    if (!file.existsAsFile())
-        return;
-
-    std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
-    if (xml != nullptr)
-    {
-        loadFromXml(*xml);
-    }
-}
-
-void MidiLearnManager::notifyChanged()
-{
-    if (onMappingsChanged)
-    {
-        // Safe dispatch to message thread if called from audio thread
-        if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
-        {
-            juce::MessageManager::callAsync([this]() {
-                if (onMappingsChanged)
-                    onMappingsChanged();
-            });
-        }
-    }
+    if (file.existsAsFile())
+        if (auto xml = juce::parseXML(file))
+            loadFromXml(*xml);
 }

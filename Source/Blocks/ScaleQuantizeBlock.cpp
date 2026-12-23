@@ -82,7 +82,7 @@ void ScaleQuantizeBlock::processBlock(const juce::MidiBuffer& inputMidi,
 
     int activeKey = (useGlobalScale > 0.5f) ? ctx.rootKey : static_cast<int>(std::round(rootKey));
     int activeScale = (useGlobalScale > 0.5f) ? ctx.scaleType : static_cast<int>(std::round(scaleType));
-    bool snapUp = (static_cast<int>(std::round(snapDirection)) == 1);
+    const auto direction = static_cast<ScaleTheory::SnapDirection>(static_cast<int>(std::round(snapDirection)));
     int dShift = static_cast<int>(std::round(degreeShift));
 
     for (const auto metadata : inputMidi)
@@ -102,7 +102,7 @@ void ScaleQuantizeBlock::processBlock(const juce::MidiBuffer& inputMidi,
             {
                 if (snapStrength >= 0.999f || rng.nextFloat() <= snapStrength)
                 {
-                    finalNote = ScaleTheory::quantizeToScale(note, activeKey, activeScale, snapUp);
+                    finalNote = ScaleTheory::quantizeToScale(note, activeKey, activeScale, direction);
                 }
             }
 

@@ -1,7 +1,15 @@
 #include "PresetManager.h"
+#include "../Common/ScaleTheory.h"
+#include "../Common/UserDataFolder.h"
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace MidiFlux
 {
+
+// Raise this when factory presets are added, so that existing users get them too
+static constexpr int factoryPresetsVersion = 2;
 
 std::vector<Preset> PresetManager::getFactoryPresets()
 {
@@ -61,7 +69,7 @@ std::vector<Preset> PresetManager::getFactoryPresets()
         b5.setProperty("type", "humanizer", nullptr);
         b5.setProperty("bypassed", false, nullptr);
         b5.setProperty("timeJitter", 18.0f, nullptr);
-        b5.setProperty("pitchDrift", 0.15f, nullptr);
+        b5.setProperty("velJitter", 14.0f, nullptr);
         blocks.addChild(b5, -1, nullptr);
 
         vt.addChild(blocks, -1, nullptr);
@@ -196,6 +204,58 @@ std::vector<Preset> PresetManager::getFactoryPresets()
         presets.push_back({ "Euclidean Polyrhythms", vt });
     }
 
+    using Settings = std::vector<std::pair<const char*, float>>;
+    const auto add = [&presets](const juce::String& name, int rootKey, ScaleType scale,
+                                const std::vector<std::pair<const char*, Settings>>& rack)
+    {
+        juce::ValueTree vt("MidiFluxState");
+        vt.setProperty("rootKey", rootKey, nullptr);
+        vt.setProperty("scaleType", static_cast<int>(scale), nullptr);
+        vt.setProperty("masterBypassed", false, nullptr);
+
+        juce::ValueTree blocks("Blocks");
+        for (const auto& [type, settings] : rack)
+        {
+            juce::ValueTree block("Block");
+            block.setProperty("type", type, nullptr);
+            block.setProperty("bypassed", false, nullptr);
+            for (const auto& [id, value] : settings)
+                block.setProperty(id, value, nullptr);
+            blocks.addChild(block, -1, nullptr);
+        }
+        vt.addChild(blocks, -1, nullptr);
+        presets.push_back({ name, vt });
+    };
+
+    // Long minor-key runs over three octaves, with an octave echo behind them
+    add("Cinematic Arp Cascades", 2, Scale_NaturalMinor, {
+        { "chords",      { { "voicing", 3.0f }, { "strumSpeed", 0.0f } } },
+        { "arpeggiator", { { "arpMode", 2.0f }, { "arpRate", 2.0f }, { "octaveRange", 3.0f }, { "gateLength", 0.9f }, { "mutateChance", 0.05f } } },
+        { "delay",       { { "delayTime", 3.0f }, { "repeats", 3.0f }, { "decay", 0.55f }, { "pitchShift", 12.0f } } } });
+
+    // Minor 7th chords, slowly strummed and a little behind the beat
+    add("Lo-Fi Soul Chords", 5, Scale_Dorian, {
+        { "chords",    { { "chordType", 5.0f }, { "voicing", 1.0f }, { "strumSpeed", 28.0f }, { "velRamp", -0.15f } } },
+        { "humanizer", { { "timeJitter", 14.0f }, { "pushPull", 12.0f }, { "velJitter", 18.0f }, { "durJitter", 0.2f }, { "grooveFeel", 2.0f } } } });
+
+    // Hold a hat note: steady 1/8 notes with rolls thrown in
+    add("Trap Hi-Hat Rolls", 0, Scale_Chromatic, {
+        { "arpeggiator", { { "arpRate", 1.0f }, { "gateLength", 0.5f }, { "mutateChance", 0.0f } } },
+        { "ratchet",     { { "ratchetChance", 0.35f }, { "subdiv", 5.0f }, { "burstRate", 1.0f }, { "velDecay", -0.25f } } },
+        { "probability", { { "gateProb", 1.0f }, { "velMin", 60.0f }, { "velMax", 115.0f }, { "velRandomize", 0.35f } } } });
+
+    // Hold a few notes: slow, latched and never quite the same twice
+    add("Evolving Ambient Drone", 4, Scale_Lydian, {
+        { "arpeggiator", { { "arpMode", 6.0f }, { "arpRate", 0.0f }, { "octaveRange", 2.0f }, { "gateLength", 1.5f }, { "skipChance", 0.2f }, { "mutateChance", 0.3f }, { "holdMode", 1.0f } } },
+        { "harmonizer",  { { "v1Interval", 3.0f }, { "v2Interval", 5.0f }, { "voiceProb", 0.6f } } },
+        { "lfo",         { { "target", 2.0f }, { "syncRate", 0.0f }, { "waveform", 6.0f }, { "depth", 0.5f } } } });
+
+    // Tightens live playing to 1/16 notes, keeps it in key and adds swing
+    add("Tight Funk Quantize", 9, Scale_PentatonicMinor, {
+        { "time_quantize",  { { "grid", 6.0f }, { "strength", 0.9f }, { "swing", 0.18f } } },
+        { "scale_quantize", { { "snapAmount", 1.0f }, { "syncGlobal", 1.0f } } },
+        { "humanizer",      { { "timeJitter", 0.0f }, { "velJitter", 10.0f }, { "durJitter", 0.1f } } } });
+
     return presets;
 }
 
@@ -204,8 +264,7 @@ bool PresetManager::initialized = false;
 
 juce::File PresetManager::getPresetsFile()
 {
-    auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                    .getChildFile("mtyas").getChildFile("MidiFlux");
+    const auto dir = userDataFolder();
     dir.createDirectory();
     return dir.getChildFile("UserPresets.xml");
 }
@@ -275,6 +334,7 @@ void PresetManager::resetToFactoryDefaults()
 void PresetManager::saveToDisk()
 {
     juce::ValueTree root("MidiFluxPresets");
+    root.setProperty("factoryVersion", factoryPresetsVersion, nullptr);
     for (const auto& p : activePresets)
     {
         juce::ValueTree pTree("Preset");
@@ -314,6 +374,20 @@ void PresetManager::loadFromDisk()
             p.state = c.getChild(0).createCopy();
             activePresets.push_back(p);
         }
+    }
+
+    // Saved by an earlier version: add the factory presets that are new since then. Once saved with the
+    // current version, any the user deletes stay deleted.
+    if (!activePresets.empty() && static_cast<int>(root.getProperty("factoryVersion", 1)) < factoryPresetsVersion)
+    {
+        for (const auto& factory : getFactoryPresets())
+        {
+            const bool exists = std::any_of(activePresets.begin(), activePresets.end(),
+                                            [&](const Preset& p) { return p.name == factory.name; });
+            if (!exists)
+                activePresets.push_back(factory);
+        }
+        saveToDisk();
     }
 }
 

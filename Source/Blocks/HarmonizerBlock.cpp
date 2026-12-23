@@ -11,7 +11,6 @@ HarmonizerBlock::HarmonizerBlock()
 void HarmonizerBlock::prepare(double, int)
 {
     reset();
-    activeVoices.reserve(64);
 }
 
 void HarmonizerBlock::reset()
@@ -123,7 +122,7 @@ void HarmonizerBlock::processBlock(const juce::MidiBuffer& inputMidi,
             outputMidi.addEvent(msg, samplePos);
             triggerActivity();
 
-            std::vector<HarmonyVoiceNote> voices;
+            FixedVector<HarmonyVoiceNote, 8> voices;
 
             if (v1Mode > 0 && rng.nextBool(voiceProb))
             {

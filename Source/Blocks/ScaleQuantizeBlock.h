@@ -2,7 +2,7 @@
 
 #include "../Common/MidiBlock.h"
 #include "../Common/ScaleTheory.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -17,7 +17,7 @@ public:
     juce::String getCategory() const override { return "Harmonic"; }
     juce::Colour getAccentColor() const override { return juce::Colour(0xff6366f1); } // Indigo Glow
 
-    void prepare(double sampleRate, int maxSamplesPerBlock) override { (void)sampleRate; (void)maxSamplesPerBlock; reset(); noteMap.reserve(64); }
+    void prepare(double sampleRate, int maxSamplesPerBlock) override { (void)sampleRate; (void)maxSamplesPerBlock; reset(); }
     void reset() override;
     void allNotesOff(juce::MidiBuffer& outBuffer) override;
 
@@ -43,7 +43,7 @@ private:
     FastRandom rng;
     // Map input note key -> output note key to guarantee clean Note-Off tracking
     // Key = (channel << 8) | inputNoteNumber
-    std::unordered_map<int, int> noteMap;
+    HeldNoteMap<int> noteMap;
 };
 
 } // namespace MidiFlux

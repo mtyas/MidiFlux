@@ -80,6 +80,7 @@ private:
     std::vector<ActiveArpNote> activeNotes;
 
     mutable std::vector<int> cachedNotePool;
+    std::vector<int> notesToPlay;
     mutable bool notePoolDirty = true;
 
     double getDivisionInQuarterNotes(int rateIndex) const;

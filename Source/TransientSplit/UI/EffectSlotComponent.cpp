@@ -302,13 +302,16 @@ EffectSlotComponent::~EffectSlotComponent()
 
 void EffectSlotComponent::parameterChanged(const juce::String& /*parameterID*/, float /*newValue*/)
 {
-    juce::MessageManager::callAsync([this]() {
-        updateParamLabels();
-        updateRouteChoices();
-        updateInputSourceChoices();
-        resized();
-        repaint();
-    });
+    triggerAsyncUpdate(); // cancelled by itself if this component is deleted first
+}
+
+void EffectSlotComponent::handleAsyncUpdate()
+{
+    updateParamLabels();
+    updateRouteChoices();
+    updateInputSourceChoices();
+    resized();
+    repaint();
 }
 
 void EffectSlotComponent::updateRouteChoices()

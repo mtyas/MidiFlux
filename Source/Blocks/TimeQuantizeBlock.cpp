@@ -14,8 +14,7 @@ void TimeQuantizeBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     reset();
-    delayedQueue.reserve(128);
-    noteDelayMap.reserve(128);
+    delayedQueue.reserve(1024);
 }
 
 void TimeQuantizeBlock::reset()

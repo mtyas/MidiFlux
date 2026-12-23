@@ -70,13 +70,13 @@ public:
             if (++grainTimer >= grainSamples)
             {
                 grainTimer = 0;
-                const float randOffset = (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * grainSamples * densityJitter;
+                const float randOffset = random.nextFloat() * grainSamples * densityJitter;
                 float dir = 1.0f;
-                if ((static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) < reverseProb)
+                if (random.nextFloat() < reverseProb)
                     dir = -1.0f;
 
-                const float speedL = (1.0f + (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX) - 0.5f) * pitchDrift) * dir;
-                const float speedR = (1.0f + (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX) - 0.5f) * pitchDrift) * dir;
+                const float speedL = (1.0f + (random.nextFloat() - 0.5f) * pitchDrift) * dir;
+                const float speedR = (1.0f + (random.nextFloat() - 0.5f) * pitchDrift) * dir;
 
                 grainSpeedL = speedL;
                 grainSpeedR = speedR;

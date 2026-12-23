@@ -4,9 +4,11 @@
 #include <juce_dsp/juce_dsp.h>
 #include "DSP/TransientSplitEngine.h"
 #include "Parameters/ParameterIDs.h"
+#include "Parameters/RawParams.h"
 #include "Presets/PresetManager.h"
 
-class TransientSplitProcessor : public juce::AudioProcessor
+class TransientSplitProcessor : public juce::AudioProcessor,
+                                private juce::AsyncUpdater
 {
 public:
     TransientSplitProcessor();
@@ -44,10 +46,14 @@ public:
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
 
 private:
+    using RawValue = OmniSplitRawParams::Value;
+
     void updateEngineParameters();
+    void handleAsyncUpdate() override;
 
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
+    OmniSplitRawParams raw { apvts };
     PresetManager presetManager;
     TransientSplitEngine engine;
 

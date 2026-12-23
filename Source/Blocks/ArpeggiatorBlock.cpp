@@ -12,10 +12,11 @@ ArpeggiatorBlock::ArpeggiatorBlock()
 void ArpeggiatorBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
-    physicalNotes.reserve(32);
-    arpPool.reserve(32);
-    activeNotes.reserve(64);
-    cachedNotePool.reserve(128);
+    physicalNotes.reserve(256);
+    arpPool.reserve(256);
+    activeNotes.reserve(512);
+    cachedNotePool.reserve(1024);
+    notesToPlay.reserve(1024);
     reset();
 }
 
@@ -48,13 +49,15 @@ void ArpeggiatorBlock::allNotesOff(juce::MidiBuffer& outBuffer)
 
 void ArpeggiatorBlock::silenceActiveNotes(juce::MidiBuffer& outBuffer)
 {
-    std::set<std::pair<int, int>> sentNoteOffs;
-    for (const auto& an : activeNotes)
+    // One note-off per sounding note, without allocating
+    for (size_t i = 0; i < activeNotes.size(); ++i)
     {
-        if (sentNoteOffs.insert({ an.channel, an.noteNumber }).second)
-        {
+        const auto& an = activeNotes[i];
+        bool alreadySent = false;
+        for (size_t j = 0; j < i && ! alreadySent; ++j)
+            alreadySent = activeNotes[j].channel == an.channel && activeNotes[j].noteNumber == an.noteNumber;
+        if (! alreadySent)
             outBuffer.addEvent(juce::MidiMessage::noteOff(an.channel, an.noteNumber), 0);
-        }
     }
     activeNotes.clear();
 }
@@ -172,20 +175,19 @@ const std::vector<int>& ArpeggiatorBlock::getNotePool() const
         return cachedNotePool;
     }
 
-    std::vector<int> baseNotes;
-    baseNotes.reserve(arpPool.size());
+    // The held notes in order, then the same notes in each further octave
     for (const auto& hn : arpPool)
-        baseNotes.push_back(hn.noteNumber);
+        cachedNotePool.push_back(hn.noteNumber);
 
-    std::sort(baseNotes.begin(), baseNotes.end());
+    std::sort(cachedNotePool.begin(), cachedNotePool.end());
 
+    const size_t numHeld = cachedNotePool.size();
     int octCount = static_cast<int>(std::round(octaveRange));
-    cachedNotePool.reserve(baseNotes.size() * octCount);
-    for (int oct = 0; oct < octCount; ++oct)
+    for (int oct = 1; oct < octCount; ++oct)
     {
-        for (int note : baseNotes)
+        for (size_t i = 0; i < numHeld; ++i)
         {
-            int n = note + oct * 12;
+            int n = cachedNotePool[i] + oct * 12;
             if (n <= 127)
                 cachedNotePool.push_back(n);
         }
@@ -451,7 +453,7 @@ void ArpeggiatorBlock::processBlock(const juce::MidiBuffer& inputMidi,
                 continue;
 
             // Select note(s) based on mode
-            std::vector<int> notesToPlay;
+            notesToPlay.clear();
 
             if (mode == 7) // Chord mode: trigger all held notes
             {

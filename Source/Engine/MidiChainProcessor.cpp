@@ -17,9 +17,11 @@ void MidiChainProcessor::prepare(double sampleRate, int maxSamplesPerBlock)
     currentSampleRate = sampleRate;
     currentBlockSize = maxSamplesPerBlock;
 
-    mainInputBuffer.ensureSize(2048);
-    currentChainBuffer.ensureSize(2048);
-    nextBlockBuffer.ensureSize(2048);
+    mainInputBuffer.ensureSize(16384);
+    currentChainBuffer.ensureSize(16384);
+    nextBlockBuffer.ensureSize(16384);
+    deferredInput.ensureSize(16384);
+    outputBuffer.ensureSize(16384);
 
     for (auto& block : blocks)
     {
@@ -72,6 +74,47 @@ int MidiChainProcessor::getPendingActivityEvents(std::vector<MidiActivityEvent>&
     return static_cast<int>(dest.size());
 }
 
+uint64_t MidiChainProcessor::getRoutingSignature() const noexcept
+{
+    uint64_t signature = 1;
+    for (const auto& b : blocks)
+        if (b)
+            signature = signature * 31 + (b->isSoloed() ? 1u : 0u) + (b->isBypassed() ? 2u : 0u)
+                      + (b->getRoutingMode() == RoutingMode::Parallel ? 4u : 0u);
+    return signature;
+}
+
+void MidiChainProcessor::finishOutput(juce::MidiBuffer& midiBuffer, const juce::MidiBuffer& output, bool releaseHeldNotes)
+{
+    outputBuffer.clear();
+    if (releaseHeldNotes)
+    {
+        for (int ch = 0; ch < 16; ++ch)
+        {
+            auto& notes = soundingNotes[static_cast<size_t>(ch)];
+            if (notes.none())
+                continue;
+            for (int note = 0; note < 128; ++note)
+                if (notes[static_cast<size_t>(note)])
+                    outputBuffer.addEvent(juce::MidiMessage::noteOff(ch + 1, note), 0);
+            notes.reset();
+        }
+    }
+    outputBuffer.addEvents(output, 0, -1, 0);
+
+    for (const auto meta : outputBuffer)
+    {
+        const auto msg = meta.getMessage();
+        if (msg.isNoteOnOrOff())
+            soundingNotes[static_cast<size_t>(msg.getChannel() - 1)][static_cast<size_t>(msg.getNoteNumber())] = msg.isNoteOn();
+        else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+            soundingNotes[static_cast<size_t>(msg.getChannel() - 1)].reset();
+    }
+
+    midiBuffer.clear();
+    midiBuffer.addEvents(outputBuffer, 0, -1, 0);
+}
+
 void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext ctx)
 {
     // Log incoming MIDI for visualizer
@@ -82,19 +125,48 @@ void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext 
             pushActivityEvent(msg.getNoteNumber(), msg.getVelocity(), true, false);
         else if (msg.isNoteOff())
             pushActivityEvent(msg.getNoteNumber(), 0, false, false);
-        else if (msg.isController())
-            midiLearnManager.processMidiController(msg, *this);
     }
 
     isDawPlayingFlag.store(ctx.isPlaying, std::memory_order_relaxed);
 
-    if (masterBypassed.load(std::memory_order_relaxed))
-        return;
-
     std::unique_lock<std::recursive_mutex> lock(chainMutex, std::try_to_lock);
     if (!lock.owns_lock())
     {
-        // If UI is currently modifying the chain, pass MIDI safely without blocking audio thread
+        // The UI is changing the chain this instant. Hold this block's MIDI and process it with the
+        // next one: letting it through unprocessed would sound wrong notes that may never be released.
+        for (const auto meta : midiBuffer)
+            deferredInput.addEvent(meta.data, meta.numBytes, 0);
+        midiBuffer.clear();
+        return;
+    }
+
+    if (!deferredInput.isEmpty())
+    {
+        deferredInput.addEvents(midiBuffer, 0, -1, 0);
+        midiBuffer.clear();
+        midiBuffer.addEvents(deferredInput, 0, -1, 0);
+        deferredInput.clear();
+    }
+
+    for (const auto meta : midiBuffer)
+    {
+        const auto msg = meta.getMessage();
+        if (msg.isController())
+            midiLearnManager.processMidiController(msg, *this);
+    }
+
+    // When the path from input to output changes, the note-offs still to come may no longer match the
+    // notes that are sounding, so release those first
+    const bool bypassed = masterBypassed.load(std::memory_order_relaxed);
+    const auto routing = getRoutingSignature() * 2 + (bypassed ? 1u : 0u);
+    const bool releaseHeldNotes = heldNotesReleaseRequested.exchange(false) || routing != lastRoutingSignature;
+    lastRoutingSignature = routing;
+
+    if (bypassed)
+    {
+        currentChainBuffer.clear();
+        currentChainBuffer.addEvents(midiBuffer, 0, -1, 0);
+        finishOutput(midiBuffer, currentChainBuffer, releaseHeldNotes);
         return;
     }
 
@@ -165,7 +237,7 @@ void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext 
         }
     }
 
-    midiBuffer.swapWith(currentChainBuffer);
+    finishOutput(midiBuffer, currentChainBuffer, releaseHeldNotes);
 
     // Log outgoing MIDI for visualizer
     for (const auto meta : midiBuffer)
@@ -203,6 +275,7 @@ void MidiChainProcessor::addBlock(const juce::String& typeId)
     {
         std::lock_guard<std::recursive_mutex> lock(chainMutex);
         blocks.push_back(std::move(newBlock));
+        releaseHeldNotes();
     }
 
     if (onChainModified)
@@ -221,6 +294,8 @@ void MidiChainProcessor::insertBlock(int index, const juce::String& typeId)
         std::lock_guard<std::recursive_mutex> lock(chainMutex);
         index = juce::jlimit(0, static_cast<int>(blocks.size()), index);
         blocks.insert(blocks.begin() + index, std::move(newBlock));
+        midiLearnManager.remapBlockInserted(index);
+        releaseHeldNotes();
     }
 
     if (onChainModified)
@@ -235,6 +310,7 @@ void MidiChainProcessor::removeBlock(int index)
         {
             blocks.erase(blocks.begin() + index);
             midiLearnManager.remapBlockRemoved(index);
+            releaseHeldNotes();
         }
     }
 
@@ -253,6 +329,7 @@ void MidiChainProcessor::moveBlock(int fromIndex, int toIndex)
             blocks.erase(blocks.begin() + fromIndex);
             blocks.insert(blocks.begin() + toIndex, std::move(moved));
             midiLearnManager.remapBlockMoved(fromIndex, toIndex);
+            releaseHeldNotes();
         }
     }
 
@@ -265,6 +342,7 @@ void MidiChainProcessor::clearAllBlocks()
     {
         std::lock_guard<std::recursive_mutex> lock(chainMutex);
         blocks.clear();
+        releaseHeldNotes();
     }
 
     if (onChainModified)
@@ -280,6 +358,7 @@ void MidiChainProcessor::randomizeRack(bool randomizeModules)
 {
     {
         std::lock_guard<std::recursive_mutex> lock(chainMutex);
+        releaseHeldNotes();
         FastRandom rng;
 
         if (randomizeModules)
@@ -331,12 +410,13 @@ void MidiChainProcessor::randomizeRack(bool randomizeModules)
 
 ScaleProgression::PlaybackState MidiChainProcessor::getLastPlaybackState() const
 {
-    std::lock_guard<std::recursive_mutex> lock(const_cast<std::recursive_mutex&>(chainMutex));
+    std::lock_guard<std::recursive_mutex> lock(chainMutex);
     return lastPlaybackState;
 }
 
 juce::ValueTree MidiChainProcessor::getState() const
 {
+    std::lock_guard<std::recursive_mutex> lock(chainMutex);
     juce::ValueTree root("MidiFluxState");
     root.setProperty("rootKey", globalRootKey.load(), nullptr);
     root.setProperty("scaleType", globalScaleType.load(), nullptr);
@@ -399,6 +479,7 @@ void MidiChainProcessor::setState(const juce::ValueTree& vt)
             {
                 std::lock_guard<std::recursive_mutex> lock(chainMutex);
                 blocks = std::move(newBlocks);
+                releaseHeldNotes();
             }
         }
     }

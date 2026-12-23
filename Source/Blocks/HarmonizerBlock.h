@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 #include <vector>
 
 namespace MidiFlux
@@ -46,7 +46,7 @@ private:
         int channel;
         int noteNumber;
     };
-    std::unordered_map<int, std::vector<HarmonyVoiceNote>> activeVoices;
+    HeldNoteMap<FixedVector<HarmonyVoiceNote, 8>> activeVoices;
 
     int calcVoicePitch(int rootNote, int mode, const BlockContext& ctx) const;
 };

@@ -140,6 +140,9 @@ target_link_libraries(MidiFluxTests PRIVATE
 )
 target_include_directories(MidiFluxTests PRIVATE Source)
 
+# These tests check with assert(), which a Release build would otherwise compile out
+target_compile_options(MidiFluxTests PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
+
 # ==============================================================================
 # CrossMod Synthesizer (VST3, Standalone, CLAP)
 # ==============================================================================
@@ -384,6 +387,9 @@ target_link_libraries(OmniSplitTests PRIVATE
     juce::juce_dsp
 )
 target_include_directories(OmniSplitTests PRIVATE Source Source/TransientSplit)
+
+# These tests check with assert(), which a Release build would otherwise compile out
+target_compile_options(OmniSplitTests PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
 
 
 

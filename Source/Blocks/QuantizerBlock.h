@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -42,7 +42,7 @@ private:
     double currentSampleRate = 44100.0;
     double internalBeatClock = 0.0;
     // Map input note key -> quantized note key
-    std::unordered_map<int, int> noteMap;
+    HeldNoteMap<int> noteMap;
 
     struct DelayedEvent
     {
@@ -50,7 +50,7 @@ private:
         int samplesRemaining;
     };
     std::vector<DelayedEvent> delayedQueue;
-    std::unordered_map<int, int> noteDelayMap;
+    HeldNoteMap<int> noteDelayMap;
 };
 
 } // namespace MidiFlux

@@ -2,7 +2,7 @@
 
 #include "../Common/MidiBlock.h"
 #include "../Common/ScaleTheory.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -17,7 +17,7 @@ public:
     juce::String getCategory() const override { return "Utility"; }
     juce::Colour getAccentColor() const override { return juce::Colour(0xffec4899); } // Magenta
 
-    void prepare(double sampleRate, int maxSamplesPerBlock) override { (void)sampleRate; (void)maxSamplesPerBlock; reset(); noteMap.reserve(64); }
+    void prepare(double sampleRate, int maxSamplesPerBlock) override { (void)sampleRate; (void)maxSamplesPerBlock; reset(); }
     void reset() override;
     void allNotesOff(juce::MidiBuffer& outBuffer) override;
 
@@ -41,7 +41,7 @@ private:
     float gateScale = 1.0f;       // 0.25 to 2.0 (25% to 200%)
 
     // Track input note -> output transformed note
-    std::unordered_map<int, int> noteMap;
+    HeldNoteMap<int> noteMap;
 };
 
 } // namespace MidiFlux

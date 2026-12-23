@@ -101,9 +101,7 @@ RackComponent::RackComponent(MidiChainProcessor& chain)
     };
 
     chainProcessor.onChainModified = [this]() {
-        juce::MessageManager::callAsync([this]() {
-            rebuildCards();
-        });
+        triggerAsyncUpdate();
     };
 
     rebuildCards();
@@ -111,6 +109,9 @@ RackComponent::RackComponent(MidiChainProcessor& chain)
 
 RackComponent::~RackComponent()
 {
+    // The processor outlives this window: don't leave it calling into a deleted component
+    chainProcessor.onChainModified = nullptr;
+    cancelPendingUpdate();
 }
 
 void RackComponent::paint(juce::Graphics& g)

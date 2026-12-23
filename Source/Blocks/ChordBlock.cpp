@@ -13,8 +13,7 @@ void ChordBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     reset();
-    activeChords.reserve(64);
-    delayedStrumNotes.reserve(64);
+    delayedStrumNotes.reserve(1024);
 }
 
 void ChordBlock::reset()
@@ -125,11 +124,12 @@ void ChordBlock::processBlock(const juce::MidiBuffer& inputMidi,
         {
             // Determine chord type
             int typeIdx = static_cast<int>(std::round(chordType));
-            ChordType ct = static_cast<ChordType>(typeIdx);
+            // In the order of the Type menu
+            static constexpr ChordType menuTypes[] = { Chord_DiatonicAuto, Chord_Major, Chord_Minor, Chord_Dominant7, Chord_Major7, Chord_Minor7,
+                                                       Chord_Sus2, Chord_Sus4, Chord_Diminished, Chord_Ninth, Chord_PowerChord };
+            const ChordType ct = menuTypes[juce::jlimit(0, 10, typeIdx)];
 
-            static const char* typeNames[] = { "Diatonic", "Major", "Minor", "Dom7", "Maj7", "Min7", "Sus2", "Sus4", "Dim", "9th", "Power" };
-            int tIdx = juce::jlimit(0, 10, typeIdx);
-            lastVoicedChord = juce::String(ScaleTheory::getNoteName(rootNote % 12)) + " " + juce::String(typeNames[tIdx]);
+            lastVoicedChord.store((rootNote << 8) | juce::jlimit(0, 10, typeIdx), std::memory_order_relaxed);
 
             auto intervals = ScaleTheory::getChordIntervals(rootNote, ct, ctx.rootKey, ctx.scaleType);
 
@@ -161,7 +161,7 @@ void ChordBlock::processBlock(const juce::MidiBuffer& inputMidi,
             if (reverseOrder)
                 std::reverse(voicedIntervals.begin(), voicedIntervals.end());
 
-            std::vector<GeneratedNote> genNotes;
+            FixedVector<GeneratedNote, 8> genNotes;
             int numChordNotes = static_cast<int>(voicedIntervals.size());
             float strumIntervalSamples = (strumSpeedMs * 0.001f * (float)currentSampleRate);
 
@@ -226,6 +226,16 @@ void ChordBlock::processBlock(const juce::MidiBuffer& inputMidi,
             outputMidi.addEvent(msg, samplePos);
         }
     }
+}
+
+juce::String ChordBlock::getStatusDescription() const
+{
+    const int chord = lastVoicedChord.load(std::memory_order_relaxed);
+    if (chord < 0)
+        return "Diatonic Auto";
+
+    static const char* typeNames[] = { "Diatonic", "Major", "Minor", "Dom7", "Maj7", "Min7", "Sus2", "Sus4", "Dim", "9th", "Power" };
+    return juce::String(ScaleTheory::getNoteName((chord >> 8) % 12)) + " " + typeNames[chord & 0xff];
 }
 
 } // namespace MidiFlux
