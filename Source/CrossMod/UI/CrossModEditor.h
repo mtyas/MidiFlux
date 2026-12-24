@@ -10,6 +10,7 @@
 #include "TuningButton.h"
 #include "PresetBox.h"
 #include "WaveEditorComponent.h"
+#include "EnvelopeGraph.h"
 #include "../CrossModProcessor.h"
 
 class CrossModEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, public juce::Timer
@@ -116,6 +117,9 @@ private:
     CrossModKnob ampAttackKnob, ampDecayKnob, ampSustainKnob, ampReleaseKnob;
     CrossModKnob filtAttackKnob, filtDecayKnob, filtSustainKnob, filtReleaseKnob;
     CrossModKnob modAttackKnob, modDecayKnob, modSustainKnob, modReleaseKnob;
+    EnvelopeGraph ampGraph { processor, 0, juce::Colour(0xfff1c40f) };
+    EnvelopeGraph filterGraph { processor, 1, juce::Colour(0xff2ecc71) };
+    EnvelopeGraph modGraph { processor, 2, juce::Colour(0xffe0dcd3) };
 
     // Modulation Matrix Table (16 Slots)
     ModMatrixComponent modMatrixComponent;

@@ -2,6 +2,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <iostream>
 #include <cassert>
+#include "../Source/CrossMod/UI/EnvelopeGraph.h"
 #include "ABCompareTest.h"
 #include "PresetBoxTest.h"
 #include <cmath>
@@ -1884,6 +1885,42 @@ void testAudioIn()
     TEST_ASSERT(full > 0.99f && std::abs(follower.getLevel() - 0.368f) < 0.01f, "So does the release");
 }
 
+static void testEnvelopeGraph()
+{
+    std::cout << "\n--- Envelope graph ---\n";
+    const juce::ScopedJuceInitialiser_GUI init;
+    CrossModProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    EnvelopeGraph graph(p, 0, juce::Colours::white);
+    graph.setBounds(0, 0, 196, 84);
+    const auto value = [&](const juce::ParameterID& id) { return p.getAPVTS().getRawParameterValue(id.getParamID())->load(); };
+    const auto drag = [&](int handle, juce::Point<float> by)
+    {
+        const auto from = graph.getHandle(handle), to = from + by;
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&](juce::Point<float> at) { return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, &graph, &graph, now, from, now, 1, true); };
+        graph.mouseDown(event(from));
+        graph.mouseDrag(event(to));
+        graph.mouseUp(event(to));
+        return graph.getHandle(handle) - from;
+    };
+    const float attack = value(CrossModIDs::ampAttack), decay = value(CrossModIDs::ampDecay), sustain = value(CrossModIDs::ampSustain), release = value(CrossModIDs::ampRelease);
+    const auto moved = drag(1, { 10.0f, 20.0f });
+    TEST_ASSERT(moved.getDistanceFrom({ 10.0f, 20.0f }) < 1.0f, "The point goes where the mouse goes");
+    TEST_ASSERT(value(CrossModIDs::ampDecay) > decay && value(CrossModIDs::ampSustain) < sustain && value(CrossModIDs::ampAttack) == attack && value(CrossModIDs::ampRelease) == release,
+                "The middle point changes decay and sustain, and nothing else");
+    drag(0, { 20.0f, 0.0f });
+    drag(2, { 900.0f, 0.0f });
+    TEST_ASSERT(value(CrossModIDs::ampAttack) > attack && value(CrossModIDs::ampRelease) > 9.99f, "The others change attack and release, up to the end of the range");
+
+    juce::AudioBuffer<float> audio(juce::jmax(p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), 256);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+    p.processBlock(audio, midi);
+    const auto playing = p.getEngine().getEnvelopeState(0, 0);
+    TEST_ASSERT(playing.state == Envelope::State::Attack && playing.level > 0.0f, "It sees the voice that plays");
+}
+
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juceLibrary;
@@ -1910,6 +1947,7 @@ int main()
     testUnisonAndSteps();
     testArpeggiator();
     testAudioIn();
+    testEnvelopeGraph();
     std::cout << "\n--- Compare A and B ---\n";
     TEST_ASSERT(testABCompare<CrossModProcessor>() == 0, "Two versions of the sound");
     testPresetBox([](bool ok, const char* what) { TEST_ASSERT(ok, what); });

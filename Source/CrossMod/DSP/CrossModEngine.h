@@ -673,6 +673,14 @@ public:
         return mask;
     }
 
+    /** For the window, like the mask: envelope 0 = amp, 1 = filter, 2 = mod */
+    struct EnvelopeState { Envelope::State state; float level; };
+    EnvelopeState getEnvelopeState(int voice, int envelope) const
+    {
+        const auto& e = voices[voice].getEnvelope(envelope);
+        return { voices[voice].isActive() ? e.getState() : Envelope::State::Idle, e.getCurrentLevel() };
+    }
+
     float getLastOutputL() const { return lastMasterL; }
     float getLastOutputR() const { return lastMasterR; }
     float getLfo1Output() const { return lfo1.getLastOutput(); }

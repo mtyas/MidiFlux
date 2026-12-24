@@ -275,6 +275,9 @@ CrossModEditor::CrossModEditor(CrossModProcessor& p)
     modSustainKnob.init(*this, apvts, mlm, CrossModIDs::modSustain, "SUSTAIN", VintageLookAndFeel::Ivory, "");
     modReleaseKnob.init(*this, apvts, mlm, CrossModIDs::modRelease, "RELEASE", VintageLookAndFeel::Ivory, " s");
 
+    for (auto* graph : { &ampGraph, &filterGraph, &modGraph })
+        addAndMakeVisible(graph);
+
     // 10. Modulation Matrix
     addAndMakeVisible(modMatrixComponent);
 
@@ -769,8 +772,11 @@ void CrossModEditor::resized()
     int envBaseX = innerX + 378;
     int envCardW = 202;
     int knobW = 46;
-    int knobH = 145;
-    int knobY = r2Y + 44;
+    int knobH = 98;
+    int knobY = r2Y + 118;
+    ampGraph.setBounds(envBaseX + 2, r2Y + 30, 196, 84);
+    filterGraph.setBounds(envBaseX + envCardW + 14, r2Y + 30, 196, 84);
+    modGraph.setBounds(envBaseX + (envCardW + 6) * 2 + 8, r2Y + 30, 196, 84);
 
     // Amp Envelope Knobs
     int aX = envBaseX;

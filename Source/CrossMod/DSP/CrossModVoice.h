@@ -139,6 +139,8 @@ public:
     }
     float getTargetMidiNote() const { return targetMidiNote; }
 
+    const Envelope& getEnvelope(int index) const { return index == 0 ? ampEnv : index == 1 ? filterEnv : modEnv; }
+
     void setEnvelopes(float ampA, float ampD, float ampS, float ampR,
                       float filtA, float filtD, float filtS, float filtR,
                       float modA, float modD, float modS, float modR)
