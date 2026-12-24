@@ -2,6 +2,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <iostream>
 #include <cassert>
+#include "ABCompareTest.h"
 #include <cmath>
 
 #include "../Source/CrossMod/DSP/CrossModVoice.h"
@@ -1908,6 +1909,8 @@ int main()
     testUnisonAndSteps();
     testArpeggiator();
     testAudioIn();
+    std::cout << "\n--- Compare A and B ---\n";
+    TEST_ASSERT(testABCompare<CrossModProcessor>() == 0, "Two versions of the sound");
     testStereoSeparationAndWidth();
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();

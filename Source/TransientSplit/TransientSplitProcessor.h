@@ -6,6 +6,7 @@
 #include "Parameters/ParameterIDs.h"
 #include "Parameters/RawParams.h"
 #include "Presets/PresetManager.h"
+#include "UI/ABCompare.h"
 
 class TransientSplitProcessor : public juce::AudioProcessor,
                                 private juce::Timer,
@@ -45,6 +46,7 @@ public:
     TransientSplitEngine& getEngine() noexcept { return engine; }
     PresetManager& getPresetManager() noexcept { return presetManager; }
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    ABCompare& getABCompare() noexcept { return abCompare; }
 
 private:
     static constexpr int MaxStep = 128; // short steps keep modulation smooth at any host buffer size
@@ -62,6 +64,7 @@ private:
     void timerCallback() override;
 
     juce::UndoManager undoManager;
+    ABCompare abCompare { *this, {} };
     juce::AudioProcessorValueTreeState apvts;
     OmniSplitRawParams raw { apvts };
     PresetManager presetManager;

@@ -2,7 +2,7 @@
 #include "../TransientSplitProcessor.h"
 
 TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
-    : AudioProcessorEditor(&p), processor(p)
+    : AudioProcessorEditor(&p), processor(p), abBtn(p.getABCompare())
 {
     setLookAndFeel(&lnf);
     setWantsKeyboardFocus(true);
@@ -22,6 +22,7 @@ TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
     undoBtn.onClick = [this]() { processor.getUndoManager().undo(); };
     redoBtn.onClick = [this]() { processor.getUndoManager().redo(); };
     addAndMakeVisible(undoBtn);
+    addAndMakeVisible(abBtn);
     addAndMakeVisible(redoBtn);
 
     // Preset Controls
@@ -365,7 +366,9 @@ void TransientSplitEditor::resized()
     undoBtn.setBounds(pRow1.removeFromLeft(48));
     pRow1.removeFromLeft(4);
     redoBtn.setBounds(pRow1.removeFromLeft(48));
-    pRow1.removeFromLeft(8);
+    pRow1.removeFromLeft(4);
+    abBtn.setBounds(pRow1.removeFromLeft(38));
+    pRow1.removeFromLeft(4);
     prevPresetBtn.setBounds(pRow1.removeFromLeft(24));
     pRow1.removeFromLeft(2);
     nextPresetBtn.setBounds(pRow1.removeFromLeft(24));

@@ -8,6 +8,7 @@
 #include "PreProcessorsCombinedComponent.h"
 #include "ModulatorsPanelComponent.h"
 #include "ModMatrixComponent.h"
+#include "ABCompare.h"
 #include <array>
 
 class TransientSplitProcessor;
@@ -48,6 +49,7 @@ private:
 
     // Undo / Redo
     juce::TextButton undoBtn { "UNDO" };
+    ABButton abBtn;
     juce::TextButton redoBtn { "REDO" };
 
     // Preset Controls

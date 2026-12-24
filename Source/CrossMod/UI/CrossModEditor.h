@@ -33,6 +33,7 @@ private:
     juce::TextButton loadPresetBtn { "LOAD" };
     juce::TextButton openFolderBtn { "DIR" };
     juce::TextButton undoBtn { "UNDO" };
+    ABButton abBtn;
     juce::TextButton redoBtn { "REDO" };
     juce::TextButton midiBtn { "MIDI" };
     juce::TextButton patternBtn { "ARP" };

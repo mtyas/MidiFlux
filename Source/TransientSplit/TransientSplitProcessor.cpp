@@ -483,6 +483,7 @@ void TransientSplitProcessor::setStateInformation(const void* data, int sizeInBy
             if (auto record = state.getChildWithProperty("id", id.getParamID()); record.isValid())
                 record.setProperty("value", 0.0f, nullptr);
         apvts.replaceState(state);
+        abCompare.projectLoaded();
     }
 }
 

@@ -490,6 +490,7 @@ void CrossModProcessor::setStateInformation(const void* data, int sizeInBytes)
         engine.getTuning().fromText(xmlState->getStringAttribute("tuning"));
         apvts.replaceState(state);
         midiLearnManager.loadFromXml(*xmlState);
+        abCompare.projectLoaded();
     }
 }
 

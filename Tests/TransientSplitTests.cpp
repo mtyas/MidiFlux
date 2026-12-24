@@ -1,5 +1,6 @@
 #include <juce_core/juce_core.h>
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "ABCompareTest.h"
 #include "../Source/TransientSplit/Parameters/SavedState.h"
 #include "../Source/TransientSplit/DSP/TransientExtractor.h"
 #include "../Source/TransientSplit/DSP/EffectChain.h"
@@ -1191,6 +1192,9 @@ int main()
         testOldProjectsKeepTheirRouting();
         testHighQualityDistortion();
         testSidechainSplitting();
+        if (testABCompare<TransientSplitProcessor>("Record") != 0) // a project never opens in the middle of a recording
+            throw std::runtime_error("A/B compare");
+        std::cout << "[PASS] Compare A and B" << std::endl;
 
         std::cout << "============================================" << std::endl;
         std::cout << "  ALL OMNISPLIT TESTS PASSED!               " << std::endl;

@@ -9,6 +9,7 @@
 #include "Presets/FactoryPresets.h"
 #include "Presets/PresetManager.h"
 #include "MIDI/MidiLearnManager.h"
+#include "UI/ABCompare.h"
 
 class CrossModProcessor : public juce::AudioProcessor, public juce::VST3ClientExtensions, private juce::ValueTree::Listener
 {
@@ -53,6 +54,7 @@ public:
     CrossModEngine& getEngine() { return engine; }
     juce::MidiKeyboardState& getKeyboardState() { return keyboardState; }
     juce::UndoManager& getUndoManager() { return undoManager; }
+    ABCompare& getABCompare() { return abCompare; }
     PresetManager& getPresetManager() { return presetManager; }
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
 
@@ -104,6 +106,7 @@ private:
 
     PresetManager presetManager;
     MidiLearnManager midiLearnManager;
+    ABCompare abCompare { *this, { "MidiMappings" } };
     juce::MidiKeyboardState keyboardState;
     CrossModEngine engine;
     std::vector<PresetData> factoryPresets;

@@ -4,6 +4,7 @@
 CrossModEditor::CrossModEditor(CrossModProcessor& p)
     : AudioProcessorEditor(&p),
       processor(p),
+      abBtn(p.getABCompare()),
       tuneBtn(p.getEngine().getTuning()),
       modMatrixComponent(p.getAPVTS()),
       fxSectionComponent(p.getAPVTS(), p.getMidiLearnManager())
@@ -97,6 +98,7 @@ CrossModEditor::CrossModEditor(CrossModProcessor& p)
     undoBtn.setTooltip("Undo parameter change");
     undoBtn.onClick = [this]() { processor.getUndoManager().undo(); };
     addAndMakeVisible(undoBtn);
+    addAndMakeVisible(abBtn);
 
     redoBtn.setTooltip("Redo parameter change");
     redoBtn.onClick = [this]() { processor.getUndoManager().redo(); };
@@ -673,16 +675,17 @@ void CrossModEditor::resized()
 
     // Header Controls (Preset selector & History & MIDI)
     prevPresetBtn.setBounds(innerX + 225, 12, 22, 24);
-    presetBox.setBounds(innerX + 250, 12, 160, 24);
-    nextPresetBtn.setBounds(innerX + 413, 12, 22, 24);
-    savePresetBtn.setBounds(innerX + 441, 12, 44, 24);
-    loadPresetBtn.setBounds(innerX + 489, 12, 44, 24);
-    openFolderBtn.setBounds(innerX + 537, 12, 34, 24);
-    undoBtn.setBounds(innerX + 577, 12, 44, 24);
-    redoBtn.setBounds(innerX + 625, 12, 44, 24);
-    midiBtn.setBounds(innerX + 673, 12, 38, 24);
-    tuneBtn.setBounds(innerX + 714, 12, 40, 24);
-    patternBtn.setBounds(innerX + 757, 12, 34, 24);
+    presetBox.setBounds(innerX + 250, 12, 152, 24);
+    nextPresetBtn.setBounds(innerX + 405, 12, 22, 24);
+    savePresetBtn.setBounds(innerX + 430, 12, 42, 24);
+    loadPresetBtn.setBounds(innerX + 475, 12, 42, 24);
+    openFolderBtn.setBounds(innerX + 520, 12, 32, 24);
+    undoBtn.setBounds(innerX + 555, 12, 42, 24);
+    redoBtn.setBounds(innerX + 600, 12, 42, 24);
+    abBtn.setBounds(innerX + 645, 12, 32, 24);
+    midiBtn.setBounds(innerX + 680, 12, 38, 24);
+    tuneBtn.setBounds(innerX + 721, 12, 40, 24);
+    patternBtn.setBounds(innerX + 764, 12, 36, 24);
 
     // ==========================================
     // ROW 1: SOUND GENERATION & FILTERING
