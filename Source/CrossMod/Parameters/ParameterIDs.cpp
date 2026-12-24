@@ -91,7 +91,8 @@ juce::StringArray ParameterFactory::getModSourceChoices()
         "Pitch Bend",
         "Aftertouch",
         "Key Track",
-        "MPE Slide"
+        "MPE Slide",
+        "Audio In"
     };
 }
 
@@ -498,6 +499,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
     for (int i = 0; i < 16; ++i)
         params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::seqStep(i), "Seq Step " + juce::String(i + 1),
             juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
+
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::inputGain, "Input Sensitivity",
+        juce::NormalisableRange<float>(-12.0f, 36.0f, 0.1f), 6.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::inputAttack, "Input Attack",
+        juce::NormalisableRange<float>(0.5f, 500.0f, 0.1f, 0.35f), 5.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::inputRelease, "Input Release",
+        juce::NormalisableRange<float>(5.0f, 3000.0f, 1.0f, 0.35f), 150.0f));
 
     return { params.begin(), params.end() };
 }

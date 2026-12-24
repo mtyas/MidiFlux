@@ -1812,6 +1812,76 @@ void testArpeggiator()
     TEST_ASSERT(p.getEngine().getActiveVoiceMask() == 0, "Switching it off leaves no note hanging");
 }
 
+void testAudioIn()
+{
+    std::cout << "Testing Audio Input Modulation..." << std::endl;
+    using M = juce::MidiMessage;
+    CrossModProcessor p;
+    TEST_ASSERT(p.getBusCount(true) == 1 && !p.getBus(true, 0)->isEnabled(), "The audio input is there, and off to begin with");
+    for (const auto& input : { juce::AudioChannelSet::disabled(), juce::AudioChannelSet::mono(), juce::AudioChannelSet::stereo() })
+        TEST_ASSERT(p.checkBusesLayoutSupported({ { input }, { juce::AudioChannelSet::stereo() } }), "Any usual input will do");
+
+    makePlainSine(p);
+    const auto play = [&p](float inputLevel, int inputChannels, int blockSize)
+    {
+        p.setBusesLayout({ { inputChannels == 0 ? juce::AudioChannelSet::disabled() : juce::AudioChannelSet::canonicalChannelSet(inputChannels) }, { juce::AudioChannelSet::stereo() } });
+        p.setRateAndBufferSizeDetails(48000.0, blockSize);
+        p.prepareToPlay(48000.0, blockSize);
+        std::vector<float> out;
+        juce::MidiBuffer midi;
+        midi.addEvent(M::noteOn(1, 69, 1.0f), 0);
+        while (out.size() < 48000)
+        {
+            juce::AudioBuffer<float> buffer(2, blockSize);
+            buffer.clear();
+            for (int c = 0; c < inputChannels; ++c)
+                for (int i = 0; i < blockSize; ++i)
+                    buffer.setSample(c, i, inputLevel * std::sin(0.7f * (float) ((int) out.size() + i)));
+            p.processBlock(buffer, midi);
+            midi.clear();
+            out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + blockSize);
+        }
+        return std::vector<float>(out.end() - 24000, out.end());
+    };
+
+    // The input itself is never heard
+    const auto quiet = play(0.0f, 2, 256);
+    const auto unrouted = play(0.5f, 2, 256);
+    TEST_ASSERT(amountAt(unrouted, 0.7 * 48000.0 / 6.283185307) < 1.0e-5, "The input itself is not heard");
+    TEST_ASSERT(std::abs(amountAt(unrouted, 440.0) / amountAt(quiet, 440.0) - 1.0) < 0.01, "Without a route it does nothing");
+    TEST_ASSERT(p.getInputLevel() > 0.8f, "But its level shows");
+
+    // Down to nothing at full level
+    setAndGet(p, CrossModIDs::modSlotSource(0), (float) (int) ModSource::AudioIn);
+    setAndGet(p, CrossModIDs::modSlotDest(0), (float) (int) ModDestination::VCALevel);
+    setAndGet(p, CrossModIDs::modSlotAmount(0), -1.0f);
+    const double open = amountAt(play(0.0f, 2, 256), 440.0);
+    const double ducked = amountAt(play(0.6f, 2, 256), 440.0);
+    TEST_ASSERT(open > 0.01 && ducked < open * 0.2, "A loud input ducks the synth");
+    TEST_ASSERT(amountAt(play(0.6f, 1, 256), 440.0) < open * 0.2, "So does a mono one");
+    TEST_ASSERT(std::abs(amountAt(play(0.6f, 0, 256), 440.0) / open - 1.0) < 0.01, "Nothing connected leaves it alone");
+    const auto small = play(0.08f, 2, 64), large = play(0.08f, 2, 2048);
+    TEST_ASSERT(amountAt(small, 440.0) < open * 0.95 && amountAt(small, 440.0) > open * 0.1 && std::abs(amountAt(small, 440.0) / amountAt(large, 440.0) - 1.0) < 0.03, "The buffer size makes no difference to a gentle push");
+
+    // Nonsense in the input can't get out
+    const auto wild = play(std::numeric_limits<float>::infinity(), 2, 256);
+    TEST_ASSERT(std::all_of(wild.begin(), wild.end(), [](float x) { return std::isfinite(x) && std::abs(x) < 4.0f; }), "Broken input samples do no harm");
+    const auto after = play(0.0f, 2, 256);
+    TEST_ASSERT(std::abs(amountAt(after, 440.0) / open - 1.0) < 0.01, "And leave nothing behind");
+
+    // Attack and release
+    InputFollower follower;
+    follower.prepare(48000.0, 512);
+    follower.configure(0.0f, 10.0f, 100.0f);
+    std::vector<float> one(480, 1.0f), zero(4800, 0.0f);
+    follower.process(one.data(), nullptr, 480);
+    TEST_ASSERT(std::abs(follower.getLevel() - 0.632f) < 0.01f, "The attack takes as long as it says");
+    for (int i = 0; i < 40; ++i) follower.process(one.data(), nullptr, 480);
+    const float full = follower.getLevel();
+    for (int i = 0; i < 10; ++i) follower.process(zero.data(), nullptr, 480);
+    TEST_ASSERT(full > 0.99f && std::abs(follower.getLevel() - 0.368f) < 0.01f, "So does the release");
+}
+
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juceLibrary;
@@ -1837,6 +1907,7 @@ int main()
     testFilterModels();
     testUnisonAndSteps();
     testArpeggiator();
+    testAudioIn();
     testStereoSeparationAndWidth();
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();

@@ -4,7 +4,7 @@
 #include "../CrossModProcessor.h"
 #include "CrossModKnob.h"
 
-/** The arpeggiator and the step modulator, in a pop-out */
+/** The arpeggiator, the step modulator and the audio input, in a pop-out */
 class PatternComponent : public juce::Component, private juce::Timer
 {
 public:
@@ -23,9 +23,12 @@ public:
         seqAmount.init(*this, apvts, mlm, CrossModIDs::seqAmount, "AMOUNT", VintageLookAndFeel::Cyan);
         seqLength.init(*this, apvts, mlm, CrossModIDs::seqLength, "STEPS", VintageLookAndFeel::Cyan);
         seqGlide.init(*this, apvts, mlm, CrossModIDs::seqGlide, "GLIDE", VintageLookAndFeel::Cyan);
+        inputGain.init(*this, apvts, mlm, CrossModIDs::inputGain, "SENS", VintageLookAndFeel::Amber);
+        inputAttack.init(*this, apvts, mlm, CrossModIDs::inputAttack, "ATTACK", VintageLookAndFeel::Amber);
+        inputRelease.init(*this, apvts, mlm, CrossModIDs::inputRelease, "RELEASE", VintageLookAndFeel::Amber);
         arpHold.setTooltip("Keep playing after the keys are released. The sustain pedal does the same.");
         seqDest.setTooltip("What the steps move. The matrix can move the same thing as well.");
-        setSize(470, 330);
+        setSize(470, 432);
         startTimerHz(20);
     }
 
@@ -44,6 +47,9 @@ public:
         seqAmount.setBounds(180, 122, 70, 78);
         seqLength.setBounds(260, 122, 70, 78);
         seqGlide.setBounds(340, 122, 70, 78);
+        inputGain.setBounds(180, 346, 70, 78);
+        inputAttack.setBounds(260, 346, 70, 78);
+        inputRelease.setBounds(340, 346, 70, 78);
     }
 
     void paint(juce::Graphics& g) override
@@ -54,6 +60,17 @@ public:
         g.drawText("ARPEGGIATOR", 12, 8, 200, 16, juce::Justification::left);
         g.setColour(juce::Colour(0xff29b6f6));
         g.drawText("STEP MODULATOR", 12, 112, 200, 16, juce::Justification::left);
+
+        g.setColour(juce::Colour(0xfff39c12));
+        g.drawText("AUDIO IN (MATRIX SOURCE)", 12, 336, 200, 16, juce::Justification::left);
+        g.setColour(juce::Colour(0xff8c94a0));
+        g.setFont(juce::FontOptions(10.5f));
+        g.drawFittedText("Send a track to CrossMod's sidechain. Its loudness becomes a source.", 12, 354, 150, 40, juce::Justification::topLeft, 3);
+        const juce::Rectangle<float> meter(12.0f, 404.0f, 150.0f, 8.0f);
+        g.setColour(juce::Colour(0xff101216));
+        g.fillRoundedRectangle(meter, 3.0f);
+        g.setColour(juce::Colour(0xfff39c12));
+        g.fillRoundedRectangle(meter.withWidth(meter.getWidth() * processor.getInputLevel()), 3.0f);
 
         const auto area = getSteps();
         g.setColour(juce::Colour(0xff101216));
@@ -132,7 +149,7 @@ private:
     VintageLookAndFeel look;
     juce::ToggleButton arpOn { "ON" }, arpHold { "HOLD" };
     juce::ComboBox arpMode, arpRate, seqDest, seqRate;
-    CrossModKnob arpOctaves, arpGate, seqAmount, seqLength, seqGlide;
+    CrossModKnob arpOctaves, arpGate, seqAmount, seqLength, seqGlide, inputGain, inputAttack, inputRelease;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> boxes;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttons;
     int gesture = -1;

@@ -142,7 +142,10 @@ void MidiFluxAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto vt = chain.getState();
     std::unique_ptr<juce::XmlElement> xml(vt.createXml());
     if (xml != nullptr)
+    {
+        xml->setAttribute("mpe", chain.isMpe()); // belongs to the controller, so presets leave it alone
         copyXmlToBinary(*xml, destData);
+    }
 }
 
 void MidiFluxAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
@@ -153,6 +156,7 @@ void MidiFluxAudioProcessor::setStateInformation(const void* data, int sizeInByt
         juce::ValueTree vt = juce::ValueTree::fromXml(*xmlState);
         if (vt.isValid())
         {
+            chain.setMpe(xmlState->getBoolAttribute("mpe"));
             chain.setState(vt);
             hostParameters.hostHasLoadedState();
         }

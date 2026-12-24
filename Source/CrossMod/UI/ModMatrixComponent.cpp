@@ -76,7 +76,7 @@ ModMatrixComponent::ModMatrixComponent(juce::AudioProcessorValueTreeState& apvts
     addAndMakeVisible(page1Button);
     addAndMakeVisible(page2Button);
 
-    const char* shortNames[] = { "LFO1", "LFO2", "AMP", "FILT", "MOD", "RND", "VEL", "WHEEL", "BEND", "AFTER", "KEY", "SLIDE" };
+    const char* shortNames[] = { "LFO1", "LFO2", "AMP", "FILT", "MOD", "RND", "VEL", "WHEEL", "BEND", "AFTER", "KEY", "SLIDE", "INPUT" };
     for (int s = 1; s < (int) ModSource::Count; ++s)
     {
         chips.push_back(std::make_unique<SourceChip>(static_cast<ModSource>(s), shortNames[s - 1]));
@@ -180,7 +180,7 @@ void ModMatrixComponent::resized()
     page1Button.setBounds(168, 6, 44, 18);
     page2Button.setBounds(214, 6, 44, 18);
     for (int i = 0; i < (int) chips.size(); ++i)
-        chips[(size_t) i]->setBounds(450 + i * 45, 6, 43, 18);
+        chips[(size_t) i]->setBounds(450 + i * 42, 6, 40, 18);
 
     int numCols = 4;
     int numRows = 2;

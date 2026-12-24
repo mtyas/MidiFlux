@@ -1703,6 +1703,218 @@ void testRandomLock()
     std::cout << "  -> Locked random choices passed!" << std::endl;
 }
 
+/** What an MPE synth hears: the notes on each channel, and their expression */
+struct MpeEar
+{
+    struct Channel { std::set<int> notes; int bend = 8192, pressure = 0, slide = 64; };
+    std::array<Channel, 17> channels;
+    int strays = 0, shared = 0;
+
+    void hear(const juce::MidiBuffer& midi)
+    {
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            auto& c = channels[(size_t) m.getChannel()];
+            if (m.isNoteOn())
+            {
+                strays += m.getChannel() == 1 ? 1 : 0;
+                shared += !c.notes.empty() && count() < 15 ? 1 : 0;
+                c.notes.insert(m.getNoteNumber());
+            }
+            else if (m.isNoteOff()) strays += c.notes.erase(m.getNoteNumber()) == 0 ? 1 : 0;
+            else if (m.isPitchWheel()) c.bend = m.getPitchWheelValue();
+            else if (m.isChannelPressure()) c.pressure = m.getChannelPressureValue();
+            else if (m.isController() && m.getControllerNumber() == 74) c.slide = m.getControllerValue();
+        }
+    }
+    int count() const { int n = 0; for (const auto& c : channels) n += (int) c.notes.size(); return n; }
+    const Channel* find(int note) const { for (const auto& c : channels) if (c.notes.count(note) > 0) return &c; return nullptr; }
+};
+
+void testMpe()
+{
+    std::cout << "[TEST] MPE through the rack..." << std::endl;
+    using M = juce::MidiMessage;
+    const auto run = [](MidiChainProcessor& chain, MpeEar& ear, std::initializer_list<M> messages, int blocks = 1)
+    {
+        BlockContext ctx;
+        ctx.isPlaying = true;
+        for (int i = 0; i < blocks; ++i)
+        {
+            juce::MidiBuffer midi;
+            if (i == 0) for (const auto& m : messages) midi.addEvent(m, 0);
+            chain.processMidi(midi, ctx);
+            ear.hear(midi);
+        }
+    };
+
+    {
+        // Two bent keys through a transposer: each keeps its own bend
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 512);
+        chain.addBlock("transpose");
+        chain.getBlock(0)->setParameterValue(0, 12.0f);
+        chain.setMpe(true);
+        MpeEar ear;
+        run(chain, ear, { M::pitchWheel(2, 9000), M::noteOn(2, 60, (juce::uint8) 90), M::pitchWheel(3, 7000), M::noteOn(3, 64, (juce::uint8) 90) });
+        assert(ear.count() == 2);
+        std::set<int> bends;
+        for (const auto& c : ear.channels) if (!c.notes.empty()) bends.insert(c.bend);
+        assert((bends == std::set<int> { 7000, 9000 }));
+        run(chain, ear, { M::pitchWheel(2, 10000), M::channelPressureChange(3, 77), M::controllerEvent(2, 74, 99), M::pitchWheel(1, 8000), M::controllerEvent(5, 64, 127) });
+        bends.clear();
+        for (const auto& c : ear.channels) if (!c.notes.empty()) { bends.insert(c.bend); assert(c.bend == 10000 ? c.slide == 99 && c.pressure == 0 : c.slide == 64 && c.pressure == 77); }
+        assert((bends == std::set<int> { 7000, 10000 }));
+        assert(ear.channels[1].bend == 8000); // for everyone
+        run(chain, ear, { M::noteOff(2, 60), M::noteOff(3, 64) });
+        assert(ear.count() == 0 && ear.strays == 0 && ear.shared == 0);
+    }
+    {
+        // A chord from one key: every note on its own channel, all bend together
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 512);
+        chain.addBlock("chords");
+        chain.setMpe(true);
+        MpeEar ear;
+        run(chain, ear, { M::pitchWheel(4, 9500), M::noteOn(4, 60, (juce::uint8) 90) }, 200);
+        assert(ear.count() >= 3 && ear.shared == 0);
+        run(chain, ear, { M::pitchWheel(4, 12000) });
+        for (const auto& c : ear.channels) assert(c.notes.empty() || c.bend == 12000);
+        run(chain, ear, { M::noteOff(4, 60) }, 200);
+        assert(ear.count() == 0 && ear.strays == 0);
+    }
+    {
+        // Echoes keep the bend their key had, whatever that channel plays next
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 512);
+        chain.addBlock("delay");
+        chain.setMpe(true);
+        MpeEar ear;
+        run(chain, ear, { M::pitchWheel(2, 9000), M::noteOn(2, 60, (juce::uint8) 100) }, 2);
+        run(chain, ear, { M::noteOff(2, 60), M::pitchWheel(2, 5000), M::noteOn(2, 72, (juce::uint8) 100) });
+        int echoes = 0;
+        for (int i = 0; i < 300; ++i)
+        {
+            run(chain, ear, {});
+            if (const auto* c = ear.find(72)) assert(c->bend == 5000);
+            if (ear.find(60) != nullptr) ++echoes;
+        }
+        run(chain, ear, { M::noteOff(2, 72) }, 2000);
+        std::cout << "  - an echo was heard in " << echoes << " blocks" << std::endl;
+        assert(echoes > 0 && ear.count() == 0 && ear.shared == 0);
+    }
+    {
+        // The arpeggiator plays every key with its own expression
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 512);
+        chain.addBlock("arpeggiator");
+        chain.setMpe(true);
+        MpeEar ear;
+        run(chain, ear, { M::pitchWheel(2, 9000), M::noteOn(2, 60, (juce::uint8) 100), M::pitchWheel(3, 5000), M::noteOn(3, 65, (juce::uint8) 100) });
+        std::set<int> heard;
+        for (int i = 0; i < 400; ++i)
+        {
+            run(chain, ear, {});
+            for (const auto& c : ear.channels)
+                for (const int n : c.notes) { heard.insert(n % 12); assert(c.bend == (n % 12 == 0 ? 9000 : 5000)); }
+        }
+        assert((heard == std::set<int> { 0, 5 }));
+    }
+
+    // Everything at once, and nothing hangs, meets on a channel or allocates memory
+    juce::Random random(3);
+    int allocations = 0, failures = 0;
+    for (const auto& info : MidiBlockFactory::getCatalog())
+    {
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 256);
+        chain.addBlock(info.typeId);
+        if (random.nextBool()) chain.addBlock("delay");
+        chain.setMpe(true);
+        BlockContext ctx;
+        ctx.isPlaying = true;
+        ctx.numSamples = 256;
+        MpeEar ear;
+        std::array<int, 17> held {};
+        juce::MidiBuffer midi;
+        midi.ensureSize(65536);
+        const auto process = [&]
+        {
+            {
+                const AllocationCounter counter;
+                chain.processMidi(midi, ctx);
+                allocations += counter.count();
+            }
+            ear.hear(midi);
+            ctx.ppqPosition += 256 / 44100.0 * 2.0;
+        };
+        for (int i = 0; i < 1500; ++i)
+        {
+            midi.clear();
+            const int c = 2 + random.nextInt(8);
+            if (random.nextInt(3) == 0)
+            {
+                if (held[(size_t) c] > 0) { midi.addEvent(M::noteOff(c, held[(size_t) c]), 5); held[(size_t) c] = 0; }
+                else { held[(size_t) c] = 40 + c * 5 + random.nextInt(5); midi.addEvent(M::noteOn(c, held[(size_t) c], (juce::uint8) 100), 5); }
+            }
+            midi.addEvent(M::pitchWheel(c, random.nextInt(16384)), random.nextInt(256));
+            midi.addEvent(M::channelPressureChange(c, random.nextInt(128)), random.nextInt(256));
+            process();
+        }
+        if (info.typeId == "arpeggiator") chain.getBlock(0)->setParameterValue(9, 0.0f);
+        midi.clear();
+        for (int c = 2; c < 17; ++c) if (held[(size_t) c] > 0) midi.addEvent(M::noteOff(c, held[(size_t) c]), 0);
+        process();
+        for (int i = 0; i < 4000; ++i) { midi.clear(); process(); }
+        if (ear.count() + ear.shared + ear.strays > 0)
+            std::cout << "  - " << info.typeId << ": " << ear.count() << " stuck, " << ear.shared << " on a busy channel, " << ear.strays << " strays" << std::endl;
+        failures += ear.count() + ear.shared + ear.strays;
+    }
+    assert(failures == 0);
+    std::cout << "  - " << allocations << " allocations" << std::endl;
+    assert(allocations == 0);
+
+    // Switching it while a key is down leaves nothing behind
+    {
+        MidiChainProcessor chain;
+        chain.prepare(44100.0, 512);
+        std::set<int> sounding;
+        BlockContext ctx;
+        const auto play = [&](std::initializer_list<M> messages)
+        {
+            juce::MidiBuffer midi;
+            for (const auto& m : messages) midi.addEvent(m, 0);
+            chain.processMidi(midi, ctx);
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+                if (m.isNoteOn()) sounding.insert(m.getChannel() * 128 + m.getNoteNumber());
+                if (m.isNoteOff()) sounding.erase(m.getChannel() * 128 + m.getNoteNumber());
+            }
+        };
+        for (const bool on : { true, false })
+        {
+            play({ M::noteOn(5, 60, (juce::uint8) 100) });
+            chain.setMpe(on);
+            play({ M::noteOn(6, 67, (juce::uint8) 100) });
+            play({ M::noteOff(5, 60), M::noteOff(6, 67) });
+            assert(sounding.empty());
+        }
+    }
+
+    // Kept in the project, but not in presets
+    MidiFluxAudioProcessor first, second;
+    first.getChain().setMpe(true);
+    PresetManager::applyPreset(first.getChain(), 1);
+    assert(first.getChain().isMpe());
+    juce::MemoryBlock data;
+    first.getStateInformation(data);
+    second.setStateInformation(data.getData(), (int) data.getSize());
+    assert(second.getChain().isMpe());
+    std::cout << "  -> MPE passed!" << std::endl;
+}
+
 int main()
 {
     std::cout << "========================================" << std::endl;
@@ -1744,8 +1956,9 @@ int main()
     testVoiceLeading();
     testChannelSpread();
     testRandomLock();
+    testMpe();
 
-    std::cout << "\n>>> ALL 23 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
+    std::cout << "\n>>> ALL 24 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
     userDataFolder().deleteRecursively();
     return 0;
 }

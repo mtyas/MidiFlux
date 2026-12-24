@@ -19,6 +19,7 @@ struct ModSourceValues
     float aftertouch = 0.0f;
     float keyTrack = 0.0f;
     float slide = 0.0f;
+    float audioIn = 0.0f;
 
     float get(ModSource src) const
     {
@@ -36,6 +37,7 @@ struct ModSourceValues
             case ModSource::Aftertouch: return aftertouch;
             case ModSource::KeyTrack:   return keyTrack;
             case ModSource::Slide:      return slide;
+            case ModSource::AudioIn:    return audioIn;
             default:                    return 0.0f;
         }
     }

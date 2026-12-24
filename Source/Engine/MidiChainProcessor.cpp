@@ -22,6 +22,7 @@ void MidiChainProcessor::prepare(double sampleRate, int maxSamplesPerBlock)
     nextBlockBuffer.ensureSize(16384);
     deferredInput.ensureSize(16384);
     outputBuffer.ensureSize(16384);
+    mpeBuffer.ensureSize(65536);
 
     for (auto& block : blocks)
     {
@@ -155,7 +156,19 @@ void MidiChainProcessor::finishOutput(juce::MidiBuffer& midiBuffer, const juce::
             notes.reset();
         }
     }
-    outputBuffer.addEvents(output, 0, -1, 0);
+    if (releaseHeldNotes)
+        mpeOutput.clearNotes();
+    if (isMpe() && !masterBypassed.load(std::memory_order_relaxed))
+    {
+        mpeBuffer.clear();
+        mpeOutput.process(midiBuffer, output, mpeBuffer);
+        outputBuffer.addEvents(mpeBuffer, 0, -1, 0);
+    }
+    else
+    {
+        mpeOutput.followKeys(midiBuffer);
+        outputBuffer.addEvents(output, 0, -1, 0);
+    }
 
     for (const auto meta : outputBuffer)
     {
@@ -217,7 +230,7 @@ void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext 
     // When the path from input to output changes, the note-offs still to come may no longer match the
     // notes that are sounding, so release those first
     const bool bypassed = masterBypassed.load(std::memory_order_relaxed);
-    const auto routing = getRoutingSignature() * 2 + (bypassed ? 1u : 0u);
+    const auto routing = getRoutingSignature() * 4 + (bypassed ? 1u : 0u) + (isMpe() ? 2u : 0u);
     const bool releaseHeldNotes = heldNotesReleaseRequested.exchange(false) || routing != lastRoutingSignature;
     lastRoutingSignature = routing;
 
@@ -244,6 +257,7 @@ void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext 
         ctx.scaleType = globalScaleType.load(std::memory_order_relaxed);
     }
 
+    ctx.mpe = isMpe();
     seedBlocksForBar(ctx);
 
     // Check if any block is soloed

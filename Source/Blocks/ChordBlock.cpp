@@ -95,22 +95,10 @@ void ChordBlock::processBlock(const juce::MidiBuffer& inputMidi,
         return;
     }
 
-    // 1. Drain delayed strum notes scheduled in previous buffers
-    for (auto it = delayedStrumNotes.begin(); it != delayedStrumNotes.end(); )
-    {
-        it->samplesRemaining -= ctx.numSamples;
-        if (it->samplesRemaining <= 0)
-        {
-            int trigPos = juce::jlimit(0, ctx.numSamples - 1, it->samplesRemaining + ctx.numSamples);
-            outputMidi.addEvent(juce::MidiMessage::noteOn(it->channel, it->noteNumber, it->velocity), trigPos);
-            triggerActivity();
-            it = delayedStrumNotes.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+    // Strum notes from previous buffers that are due in this one (below zero). They are played after the input has been
+    // looked at, because a key that is let go in this buffer cancels them
+    for (auto& pending : delayedStrumNotes)
+        pending.samplesRemaining -= ctx.numSamples;
 
     for (const auto metadata : inputMidi)
     {
@@ -224,6 +212,21 @@ void ChordBlock::processBlock(const juce::MidiBuffer& inputMidi,
         else
         {
             outputMidi.addEvent(msg, samplePos);
+        }
+    }
+
+    for (auto it = delayedStrumNotes.begin(); it != delayedStrumNotes.end(); )
+    {
+        if (it->samplesRemaining < 0)
+        {
+            const int trigPos = juce::jlimit(0, ctx.numSamples - 1, it->samplesRemaining + ctx.numSamples);
+            outputMidi.addEvent(juce::MidiMessage::noteOn(it->channel, it->noteNumber, it->velocity), trigPos);
+            triggerActivity();
+            it = delayedStrumNotes.erase(it);
+        }
+        else
+        {
+            ++it;
         }
     }
 }

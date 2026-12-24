@@ -3,6 +3,7 @@
 
 CrossModProcessor::CrossModProcessor()
     : AudioProcessor(BusesProperties()
+                     .withInput("Audio In", juce::AudioChannelSet::stereo(), false)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, &undoManager, "Parameters", ParameterFactory::createParameterLayout()),
       presetManager(apvts),
@@ -79,6 +80,7 @@ void CrossModProcessor::valueTreeRedirected(juce::ValueTree&)
 void CrossModProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     engine.prepare(sampleRate, samplesPerBlock);
+    engine.getInputFollower().prepare(sampleRate, juce::jmax(samplesPerBlock, 8192));
 }
 
 void CrossModProcessor::releaseResources()
@@ -88,17 +90,27 @@ void CrossModProcessor::releaseResources()
 
 bool CrossModProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
-    // We only support stereo output and no inputs
+    // Stereo out. The input only modulates, and is optional.
     if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
         return false;
 
-    return true;
+    const auto input = layouts.getMainInputChannelSet();
+    return input.isDisabled() || input == juce::AudioChannelSet::mono() || input == juce::AudioChannelSet::stereo();
 }
 
 void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
     auto totalNumOutputChannels = getTotalNumOutputChannels();
+
+    // The input shares its memory with the output
+    {
+        const int numInputs = juce::jmin(getMainBusNumInputChannels(), buffer.getNumChannels());
+        auto& follower = engine.getInputFollower();
+        follower.configure(raw.inputGain->load(), raw.inputAttack->load(), raw.inputRelease->load());
+        follower.process(numInputs > 0 ? buffer.getReadPointer(0) : nullptr, numInputs > 1 ? buffer.getReadPointer(1) : nullptr, buffer.getNumSamples());
+        inputLevel.store(follower.getLevel(), std::memory_order_relaxed);
+    }
 
     for (auto i = 0; i < totalNumOutputChannels; ++i)
         buffer.clear(i, 0, buffer.getNumSamples());
@@ -246,6 +258,7 @@ void CrossModProcessor::renderRange(juce::AudioBuffer<float>& buffer, int start,
             length = juce::jlimit(1, length, arpeggiator.samplesUntilEvent());
         }
         juce::AudioBuffer<float> part(buffer.getArrayOfWritePointers(), buffer.getNumChannels(), start, length);
+        engine.setInputPosition(start);
         renderPart(part);
         arpeggiator.advance(length);
         start += length;

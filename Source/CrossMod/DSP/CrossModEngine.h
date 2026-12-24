@@ -8,6 +8,7 @@
 #include "LFO.h"
 #include "ModMatrix.h"
 #include "StepModulator.h"
+#include "InputFollower.h"
 #include "Effects/FxChain.h"
 #include "../Parameters/ParameterIDs.h"
 
@@ -107,6 +108,9 @@ public:
     }
 
     StepModulator& getStepModulator() noexcept { return stepModulator; }
+    InputFollower& getInputFollower() noexcept { return inputFollower; }
+    /** Which sample of the input the next call to processBlock starts with */
+    void setInputPosition(int sample) noexcept { inputPosition = sample; }
     void setStepRoute(ModDestination destination, float amount) noexcept
     {
         stepDestination = std::abs(amount) > 0.0001f ? destination : ModDestination::None;
@@ -473,6 +477,7 @@ public:
             float lfo1Sample = lfo1.getNextSample(globalLfo1RateOffset);
             float lfo2Sample = lfo2.getNextSample(globalLfo2RateOffset);
             const float stepSample = stepModulator.next();
+            const float audioIn = inputFollower.at(inputPosition + sample);
 
             float sumL = 0.0f;
             float sumR = 0.0f;
@@ -484,6 +489,7 @@ public:
                 // Gather modulation sources for this voice
                 ModSourceValues sources;
                 voice.fillModSources(sources, lfo1Sample, lfo2Sample, modWheel, pitchBend, aftertouch);
+                sources.audioIn = audioIn;
 
                 // Evaluate modulation matrix for this voice
                 ModDestinationOffsets offsets;
@@ -574,6 +580,7 @@ public:
             masterSources.pitchBend = pitchBend;
             masterSources.aftertouch = aftertouch;
         }
+        masterSources.audioIn = inputFollower.at(inputPosition + numSamples - 1);
 
         ModDestinationOffsets masterOffsets;
         modMatrix.evaluate(masterSources, masterOffsets);
@@ -791,6 +798,8 @@ private:
     std::array<float, NUM_VOICES> unisonPlace {};
     std::array<float, NUM_VOICES> unisonGain = []() { std::array<float, NUM_VOICES> a {}; a.fill(1.0f); return a; }();
     StepModulator stepModulator;
+    InputFollower inputFollower;
+    int inputPosition = 0;
     ModDestination stepDestination = ModDestination::None;
     float stepAmount = 0.0f;
 

@@ -106,7 +106,7 @@ CrossModEditor::CrossModEditor(CrossModProcessor& p)
     midiBtn.setTooltip("View or manage MIDI Learn mappings");
     midiBtn.onClick = [this]() { showMidiMenu(); };
     addAndMakeVisible(midiBtn);
-    patternBtn.setTooltip("Arpeggiator and step modulator");
+    patternBtn.setTooltip("Arpeggiator, step modulator and audio input");
     patternBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xfff39c12));
     patternBtn.onClick = [this]()
     {

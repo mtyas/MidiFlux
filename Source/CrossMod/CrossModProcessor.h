@@ -10,7 +10,7 @@
 #include "Presets/PresetManager.h"
 #include "MIDI/MidiLearnManager.h"
 
-class CrossModProcessor : public juce::AudioProcessor, private juce::ValueTree::Listener
+class CrossModProcessor : public juce::AudioProcessor, public juce::VST3ClientExtensions, private juce::ValueTree::Listener
 {
 public:
     CrossModProcessor();
@@ -25,6 +25,13 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
+
+    // The input is a sidechain, not something the synth plays through
+    bool getPluginHasMainInput() const override { return false; }
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return this; }
+
+    /** How loud the audio input is as a modulation source, 0 to 1 */
+    float getInputLevel() const noexcept { return inputLevel.load(std::memory_order_relaxed); }
 
     const juce::String getName() const override { return "CrossMod"; }
 
@@ -83,6 +90,7 @@ private:
     Arpeggiator arpeggiator;
     bool arpActive = false, seqFollowsHost = false;
     std::array<std::atomic<float>*, 16> seqSteps {};
+    std::atomic<float> inputLevel { 0.0f };
     void updateClocks(double bpm, bool playing, double quarterNotes);
     void playArpeggiator();
     void startNote(int note, float velocity, int channel);

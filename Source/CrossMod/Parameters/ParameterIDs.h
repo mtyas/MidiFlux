@@ -130,6 +130,9 @@ namespace CrossModIDs
     inline const juce::ParameterID seqRate          { "seqRate", 1 };
     inline const juce::ParameterID seqLength        { "seqLength", 1 };
     inline const juce::ParameterID seqGlide         { "seqGlide", 1 };
+    inline const juce::ParameterID inputGain       { "inputGain", 1 };
+    inline const juce::ParameterID inputAttack     { "inputAttack", 1 };
+    inline const juce::ParameterID inputRelease    { "inputRelease", 1 };
     inline juce::ParameterID seqStep(int step)      { return juce::ParameterID("seqStep_" + juce::String(step), 1); }
 
     // Modulation Effect
@@ -243,6 +246,7 @@ enum class ModSource
     Aftertouch,
     KeyTrack,
     Slide,
+    AudioIn,
     Count
 };
 

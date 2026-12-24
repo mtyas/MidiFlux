@@ -6,6 +6,7 @@
 #include "../Common/MidiBlockFactory.h"
 #include "../Common/ScaleProgression.h"
 #include "MidiLearnManager.h"
+#include "MpeOutput.h"
 #include <juce_core/juce_core.h>
 #include <vector>
 #include <memory>
@@ -92,6 +93,10 @@ public:
         Each lock starts a new variation */
     bool isRandomLocked() const { return randomSeed.load(std::memory_order_relaxed) != 0; }
     void setRandomLocked(bool shouldBeLocked);
+    /** For MPE controllers: every note goes out on a channel of its own, with the expression of its key */
+    bool isMpe() const { return mpe.load(std::memory_order_relaxed); }
+    void setMpe(bool shouldBeOn) { mpe.store(shouldBeOn, std::memory_order_relaxed); }
+
     int getRandomSeed() const { return randomSeed.load(std::memory_order_relaxed); }
 
     // Scale Progression Sequencer
@@ -158,6 +163,10 @@ private:
     juce::MidiBuffer nextBlockBuffer;
     juce::MidiBuffer deferredInput;
     juce::MidiBuffer outputBuffer;
+    juce::MidiBuffer mpeBuffer;
+
+    std::atomic<bool> mpe{ false };
+    MpeOutput mpeOutput;
 
     // Notes this plugin has started and not yet ended, per channel
     std::array<std::bitset<128>, 16> soundingNotes;

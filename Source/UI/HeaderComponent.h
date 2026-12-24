@@ -62,6 +62,7 @@ private:
     // Global Action Buttons
     juce::TextButton randomAllBtn{ "DICE" };
     juce::TextButton lockBtn{ "LOCK" };
+    juce::TextButton mpeBtn{ "MPE" };
     juce::TextButton bypassBtn{ "BYPASS" };
     juce::TextButton panicBtn{ "PANIC" };
 

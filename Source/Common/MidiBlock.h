@@ -24,6 +24,7 @@ struct BlockContext
     int numSamples = 512;
     int rootKey = 0;   // 0 = C, 1 = C#, etc.
     int scaleType = 0; // ScaleType enum from ScaleTheory
+    bool mpe = false;  // Every key has a channel of its own, which its notes should keep
 };
 
 struct ParameterDefinition

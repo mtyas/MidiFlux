@@ -106,4 +106,7 @@ public:
     const Value seqRate = find(CrossModIDs::seqRate);
     const Value seqLength = find(CrossModIDs::seqLength);
     const Value seqGlide = find(CrossModIDs::seqGlide);
+    const Value inputGain = find(CrossModIDs::inputGain);
+    const Value inputAttack = find(CrossModIDs::inputAttack);
+    const Value inputRelease = find(CrossModIDs::inputRelease);
 };

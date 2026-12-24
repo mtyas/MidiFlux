@@ -517,8 +517,16 @@ void ArpeggiatorBlock::processBlock(const juce::MidiBuffer& inputMidi,
             int noteDurationSamples = static_cast<int>(samplesPerStep * gateLength);
             for (int noteToPlay : notesToPlay)
             {
-                outputMidi.addEvent(juce::MidiMessage::noteOn(defaultChannel, noteToPlay, defaultVelocity), s);
-                activeNotes.push_back({ defaultChannel, noteToPlay, noteDurationSamples });
+                int channel = defaultChannel;
+                if (ctx.mpe)
+                {
+                    // The key it belongs to, maybe octaves away
+                    const auto sameKey = std::find_if(arpPool.begin(), arpPool.end(), [=](const HeldNote& hn) { return (hn.noteNumber - noteToPlay) % 12 == 0; });
+                    if (sameKey != arpPool.end())
+                        channel = sameKey->channel;
+                }
+                outputMidi.addEvent(juce::MidiMessage::noteOn(channel, noteToPlay, defaultVelocity), s);
+                activeNotes.push_back({ channel, noteToPlay, noteDurationSamples });
             }
             triggerActivity();
         }
