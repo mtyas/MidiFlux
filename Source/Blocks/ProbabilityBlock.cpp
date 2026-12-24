@@ -17,17 +17,19 @@ void ProbabilityBlock::reset()
 {
     noteCounter = 0;
     passedNotes.clear();
+    pendingGhosts.clear();
 }
 
 void ProbabilityBlock::allNotesOff(juce::MidiBuffer& outBuffer)
 {
-    for (int key : passedNotes)
+    for (const auto& [key, passed] : passedNotes)
     {
         int ch = (key >> 8) & 0xff;
         int note = key & 0x7f;
         outBuffer.addEvent(juce::MidiMessage::noteOff(ch, note), 0);
     }
     passedNotes.clear();
+    pendingGhosts.clear();
     MidiBlock::allNotesOff(outBuffer);
 }
 
@@ -78,7 +80,7 @@ void ProbabilityBlock::setParameterValue(int index, float value)
 
 void ProbabilityBlock::processBlock(const juce::MidiBuffer& inputMidi,
                                     juce::MidiBuffer& outputMidi,
-                                    const BlockContext&)
+                                    const BlockContext& ctx)
 {
     if (isBypassed())
     {
@@ -113,7 +115,7 @@ void ProbabilityBlock::processBlock(const juce::MidiBuffer& inputMidi,
 
             if (passesGate)
             {
-                passedNotes.insert(key);
+                passedNotes[key] = true;
 
                 // Velocity modification
                 float baseVel = msg.getVelocity();
@@ -130,21 +132,18 @@ void ProbabilityBlock::processBlock(const juce::MidiBuffer& inputMidi,
                 // Ghost note trigger
                 if (ghostNoteProb > 0.001f && rng.nextBool(ghostNoteProb))
                 {
-                    int ghostSample = std::min(samplePos + 100, 500);
-                    int ghostNote = juce::jlimit(0, 127, note + (rng.nextBool(0.5f) ? 12 : -12));
-                    auto ghostMsg = juce::MidiMessage::noteOn(ch, ghostNote, (uint8_t)rng.nextInt(15, 35));
-                    outputMidi.addEvent(ghostMsg, ghostSample);
-                    // Add ghost note off
-                    auto ghostOff = juce::MidiMessage::noteOff(ch, ghostNote);
-                    outputMidi.addEvent(ghostOff, ghostSample + 150);
+                    const int ghostNote = juce::jlimit(0, 127, note + (rng.nextBool(0.5f) ? 12 : -12));
+                    const int delay = samplePos + 100;
+                    pendingGhosts.push_back({ delay, ch, ghostNote, (uint8_t) rng.nextInt(15, 35) });
+                    pendingGhosts.push_back({ delay + 150, ch, ghostNote, 0 });
                 }
             }
         }
         else if (msg.isNoteOff())
         {
-            if (passedNotes.find(key) != passedNotes.end())
+            if (auto* passed = passedNotes.find(key); passed != passedNotes.end())
             {
-                passedNotes.erase(key);
+                passedNotes.erase(passed);
                 outputMidi.addEvent(msg, samplePos);
             }
         }
@@ -154,6 +153,28 @@ void ProbabilityBlock::processBlock(const juce::MidiBuffer& inputMidi,
             outputMidi.addEvent(msg, samplePos);
         }
     }
+
+    playPendingGhosts(outputMidi, ctx.numSamples);
+}
+
+void ProbabilityBlock::playPendingGhosts(juce::MidiBuffer& outputMidi, int numSamples)
+{
+    size_t kept = 0;
+    for (auto ghost : pendingGhosts)
+    {
+        if (ghost.samplesUntil < numSamples)
+        {
+            outputMidi.addEvent(ghost.velocity > 0 ? juce::MidiMessage::noteOn(ghost.channel, ghost.note, ghost.velocity)
+                                                   : juce::MidiMessage::noteOff(ghost.channel, ghost.note),
+                                ghost.samplesUntil);
+        }
+        else
+        {
+            ghost.samplesUntil -= numSamples;
+            pendingGhosts[kept++] = ghost;
+        }
+    }
+    pendingGhosts.resize(kept);
 }
 
 juce::String ProbabilityBlock::getStatusDescription() const

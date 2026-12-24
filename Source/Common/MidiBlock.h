@@ -24,6 +24,7 @@ struct BlockContext
     int numSamples = 512;
     int rootKey = 0;   // 0 = C, 1 = C#, etc.
     int scaleType = 0; // ScaleType enum from ScaleTheory
+    bool mpe = false;  // Every key has a channel of its own, which its notes should keep
 };
 
 struct ParameterDefinition
@@ -36,6 +37,26 @@ struct ParameterDefinition
     float step = 0.01f;
     juce::String suffix = "";
     std::vector<juce::String> options = {}; // If discrete choices
+
+    /** The value as shown to the user. Percentages are stored as fractions, so 0.8 reads "80 %" */
+    juce::String toText(float value) const
+    {
+        juce::String text;
+        if (suffix == "%")
+            text = juce::String(juce::roundToInt(value * 100.0f));
+        else if (step >= 1.0f)
+            text = juce::String(juce::roundToInt(value));
+        else
+            text = juce::String(value, 2);
+        return suffix.isEmpty() ? text : text + " " + suffix;
+    }
+
+    /** The reverse of toText, for typed values */
+    float fromText(const juce::String& text) const
+    {
+        const float number = text.trim().getFloatValue();
+        return suffix == "%" ? number / 100.0f : number;
+    }
 };
 
 enum class RoutingMode
@@ -65,6 +86,9 @@ public:
         }
     }
 
+    /** Restarts the block's random choices, so that the same notes give the same result again */
+    virtual void seedRandom(uint64_t) {}
+
     virtual void processBlock(const juce::MidiBuffer& inputMidi,
                               juce::MidiBuffer& outputMidi,
                               const BlockContext& ctx) = 0;
@@ -84,6 +108,10 @@ public:
 
     bool isSoloed() const { return soloed.load(std::memory_order_relaxed); }
     void setSoloed(bool s) { soloed.store(s, std::memory_order_relaxed); }
+
+    /** The host automation slot this block answers to, or -1. Guarded by the chain's lock */
+    int getAutomationSlot() const noexcept { return automationSlot; }
+    void setAutomationSlot(int slot) noexcept { automationSlot = slot; }
 
     RoutingMode getRoutingMode() const { return routingMode.load(std::memory_order_relaxed); }
     void setRoutingMode(RoutingMode mode) { routingMode.store(mode, std::memory_order_relaxed); }
@@ -167,6 +195,8 @@ public:
         vt.setProperty("type", getTypeId(), nullptr);
         vt.setProperty("bypassed", isBypassed(), nullptr);
         vt.setProperty("routingMode", static_cast<int>(getRoutingMode()), nullptr);
+        vt.setProperty("soloed", isSoloed(), nullptr);
+        vt.setProperty("slot", automationSlot, nullptr);
 
         for (int i = 0; i < getNumParameters(); ++i)
         {
@@ -183,6 +213,11 @@ public:
 
         if (vt.hasProperty("routingMode"))
             setRoutingMode(static_cast<RoutingMode>(static_cast<int>(vt.getProperty("routingMode"))));
+
+        if (vt.hasProperty("soloed"))
+            setSoloed(static_cast<bool>(vt.getProperty("soloed")));
+
+        automationSlot = static_cast<int>(vt.getProperty("slot", -1));
 
         for (int i = 0; i < getNumParameters(); ++i)
         {
@@ -201,6 +236,7 @@ protected:
     std::atomic<bool> soloed{ false };
     std::atomic<RoutingMode> routingMode{ RoutingMode::Series };
     std::atomic<int> activityCount{ 0 };
+    int automationSlot = -1;
 };
 
 } // namespace MidiFlux

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -24,6 +24,8 @@ public:
                       juce::MidiBuffer& outputMidi,
                       const BlockContext& ctx) override;
 
+    void seedRandom(uint64_t seed) override { rng.setSeed(seed); }
+
     int getNumParameters() const override;
     const ParameterDefinition& getParameterDef(int index) const override;
     float getParameterValue(int index) const override;
@@ -39,7 +41,7 @@ private:
     float randomIntervalMode = 0.0f; // 0: Octave (+/-12), 1: Fifth (+/-7), 2: Third (+/-4), 3: Random
 
     FastRandom rng;
-    std::unordered_map<int, int> noteMap;
+    HeldNoteMap<int> noteMap;
 };
 
 } // namespace MidiFlux

@@ -181,6 +181,15 @@ void TransientLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
     }
 }
 
+namespace
+{
+    /** Switched-on buttons and selected tabs are filled with their colour */
+    bool isLit(const juce::Button& button)
+    {
+        return button.getToggleState() || static_cast<bool>(button.getProperties().getWithDefault("isActiveTab", false));
+    }
+}
+
 void TransientLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
                                                 const juce::Colour& backgroundColour,
                                                 bool shouldDrawButtonAsHighlighted,
@@ -214,6 +223,9 @@ void TransientLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button&
     }
 
     juce::Colour c = backgroundColour;
+    if (isLit(button))
+        c = button.getProperties().contains("accentColor")
+            ? juce::Colour::fromString(button.getProperties()["accentColor"].toString()) : accentTransient;
     if (shouldDrawButtonAsDown)
         c = c.brighter(0.2f);
     else if (shouldDrawButtonAsHighlighted)
@@ -239,5 +251,8 @@ void TransientLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b
         return;
     }
 
-    juce::LookAndFeel_V4::drawButtonText(g, button, shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+    juce::ignoreUnused(shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+    g.setColour(isLit(button) ? juce::Colour(0xff090b10) : textBright.withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.5f));
+    g.setFont(getTextButtonFont(button, button.getHeight()));
+    g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(3, 0), juce::Justification::centred, 1, 0.7f);
 }

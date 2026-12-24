@@ -5,20 +5,22 @@ namespace MidiFlux
 {
 
 BlockCardComponent::BlockCardComponent(MidiChainProcessor& chain, MidiBlock* blk, int idx)
-    : chainProcessor(chain), block(blk), blockIndex(idx)
+    : chainProcessor(chain), block(blk), blockIndex(idx),
+      automationSlot(blk != nullptr ? blk->getAutomationSlot() : -1)
 {
     // Power (Bypass) toggle button
     powerButton.setClickingTogglesState(true);
     powerButton.setToggleState(block ? !block->isBypassed() : true, juce::dontSendNotification);
     powerButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    powerButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff238636));
     powerButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xffffffff));
     powerButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff8b949e));
-    powerButton.setTooltip("Enable or bypass this module");
+    powerButton.setTooltip("Enable or bypass this module. Right-click to solo it");
+    refreshPowerButton();
     powerButton.onClick = [this]() {
         if (block)
         {
             block->setBypassed(!powerButton.getToggleState());
+            refreshPowerButton();
             repaint();
             if (onParameterChanged)
                 onParameterChanged();
@@ -140,8 +142,9 @@ BlockCardComponent::BlockCardComponent(MidiChainProcessor& chain, MidiBlock* blk
                 pc.slider->setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff0d1117));
                 pc.slider->setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0xff30363d));
 
-                if (!def.suffix.isEmpty())
-                    pc.slider->setTextValueSuffix(" " + def.suffix);
+                pc.slider->textFromValueFunction = [def](double v) { return def.toText(static_cast<float>(v)); };
+                pc.slider->valueFromTextFunction = [def](const juce::String& t) { return static_cast<double>(def.fromText(t)); };
+                pc.slider->updateText();
 
                 int paramIdx = i;
                 pc.slider->onValueChange = [this, paramIdx, sl = pc.slider.get()]() {
@@ -152,6 +155,8 @@ BlockCardComponent::BlockCardComponent(MidiChainProcessor& chain, MidiBlock* blk
                             onParameterChanged();
                     }
                 };
+                pc.slider->onDragStart = [this, paramIdx]() { setGestureActive(paramIdx, true); };
+                pc.slider->onDragEnd = [this, paramIdx]() { setGestureActive(paramIdx, false); };
                 pc.slider->addMouseListener(this, false);
                 addAndMakeVisible(pc.slider.get());
             }
@@ -166,6 +171,24 @@ BlockCardComponent::BlockCardComponent(MidiChainProcessor& chain, MidiBlock* blk
 BlockCardComponent::~BlockCardComponent()
 {
     stopTimer();
+    if (gestureParam >= 0)
+        setGestureActive(gestureParam, false);
+}
+
+void BlockCardComponent::setGestureActive(int paramIndex, bool isActive)
+{
+    gestureParam = isActive ? paramIndex : -1;
+    if (auto* automation = chainProcessor.getAutomation())
+        automation->setGestureActive(automationSlot, ChainAutomation::FirstModuleControl + paramIndex, isActive);
+}
+
+void BlockCardComponent::refreshPowerButton()
+{
+    const bool on = !block->isBypassed();
+    const bool solo = block->isSoloed();
+    powerButton.setToggleState(on, juce::dontSendNotification);
+    powerButton.setButtonText(!on ? "OFF" : solo ? "SOL" : "ON");
+    powerButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(solo ? 0xffb7791f : 0xff238636));
 }
 
 void BlockCardComponent::mouseDown(const juce::MouseEvent& e)
@@ -256,7 +279,7 @@ void BlockCardComponent::updateControlsFromBlock()
 
 void BlockCardComponent::timerCallback()
 {
-    if (!block) return;
+    if (!isBlockAlive()) return;
 
     bool dawPlaying = chainProcessor.isDawPlaying();
     bool newDawStopped = block->requiresDawPlayback() && !dawPlaying;
@@ -268,13 +291,10 @@ void BlockCardComponent::timerCallback()
         needsRepaint = true;
     }
 
-    bool bypassed = block->isBypassed();
-    if (powerButton.getToggleState() == bypassed)
-    {
-        powerButton.setToggleState(!bypassed, juce::dontSendNotification);
-        powerButton.setButtonText(bypassed ? "OFF" : "ON");
+    const auto shownPower = powerButton.getButtonText();
+    refreshPowerButton();
+    if (powerButton.getButtonText() != shownPower)
         needsRepaint = true;
-    }
 
     bool isPar = (block->getRoutingMode() == RoutingMode::Parallel);
     if (routingButton.getToggleState() != isPar)
@@ -328,6 +348,8 @@ void BlockCardComponent::timerCallback()
 
 void BlockCardComponent::paint(juce::Graphics& g)
 {
+    if (!isBlockAlive()) return;
+
     auto bounds = getLocalBounds().toFloat();
     bool bypassed = block ? block->isBypassed() : false;
     auto accent = block ? block->getAccentColor() : juce::Colour(0xff00e5ff);
@@ -663,9 +685,35 @@ void BlockCardComponent::showMidiLearnMenu(const juce::String& paramID, juce::Co
     menu.addSeparator();
     menu.addItem(5, "Clear All MIDI Mappings");
 
+    if (targetComp == &powerButton && isBlockAlive())
+    {
+        menu.addSeparator();
+        menu.addItem(6, "Solo This Module", true, block->isSoloed());
+    }
+
+    // Tell the user which name to look for in the host's automation list
+    menu.addSeparator();
+    const auto controlName = paramID.fromLastOccurrenceOf(":", false, false);
+    const int control = controlName == "power"   ? ChainAutomation::OnSwitch
+                      : controlName == "routing" ? ChainAutomation::ParallelSwitch
+                                                 : ChainAutomation::FirstModuleControl + controlName.getIntValue();
+    const auto* automation = chainProcessor.getAutomation();
+    const auto hostName = automation != nullptr ? automation->getParameterName(automationSlot, control) : juce::String();
+    menu.addItem(7, hostName.isNotEmpty() ? "Host automation: " + hostName
+                                          : "No host automation: only 12 modules have a slot", false);
+
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(targetComp),
-        [this, paramID, &learnMgr](int result) {
-            if (result == 1)
+        [safeThis = juce::Component::SafePointer<BlockCardComponent>(this), this, paramID, &learnMgr](int result) {
+            if (safeThis == nullptr)
+                return;
+            if (result == 6 && isBlockAlive())
+            {
+                block->setSoloed(!block->isSoloed());
+                refreshPowerButton();
+                if (onParameterChanged)
+                    onParameterChanged();
+            }
+            else if (result == 1)
             {
                 learnMgr.cancelLearning();
                 repaint();

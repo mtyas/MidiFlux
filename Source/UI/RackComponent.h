@@ -21,6 +21,7 @@ private:
 };
 
 class RackComponent : public juce::Component,
+                      private juce::AsyncUpdater,
                       public juce::DragAndDropContainer,
                       public juce::DragAndDropTarget
 {
@@ -42,6 +43,8 @@ public:
     std::function<void()> onStateMutated;
 
 private:
+    void handleAsyncUpdate() override { rebuildCards(); }
+
     MidiChainProcessor& chainProcessor;
     juce::Viewport viewport;
     std::unique_ptr<juce::Component> contentComponent;

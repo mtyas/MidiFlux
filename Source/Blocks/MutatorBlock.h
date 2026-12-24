@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -24,6 +24,8 @@ public:
                       juce::MidiBuffer& outputMidi,
                       const BlockContext& ctx) override;
 
+    void seedRandom(uint64_t seed) override { rng.setSeed(seed); }
+
     int getNumParameters() const override;
     const ParameterDefinition& getParameterDef(int index) const override;
     float getParameterValue(int index) const override;
@@ -42,7 +44,7 @@ private:
     FastRandom rng;
     double currentSampleRate = 44100.0;
     // Map input note key -> output mutated note key so Note-Off matches!
-    std::unordered_map<int, int> pitchMap;
+    HeldNoteMap<int> pitchMap;
 };
 
 } // namespace MidiFlux

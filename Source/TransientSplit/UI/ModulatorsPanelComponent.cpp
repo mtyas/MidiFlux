@@ -2,7 +2,7 @@
 #include "TransientLookAndFeel.h"
 
 ModulatorsPanelComponent::ModulatorsPanelComponent(juce::AudioProcessorValueTreeState& state, TransientSplitEngine& engineToUse)
-    : apvts(state), engine(engineToUse), xyPad1(state, 1), xyPad2(state, 2)
+    : apvts(state), engine(engineToUse), xyPad1(state, engineToUse.getModEngine(), 1), xyPad2(state, engineToUse.getModEngine(), 2)
 {
     const juce::Colour colLfo  = juce::Colour(0xff00d4ff); // Neon Cyan
     const juce::Colour colEnv  = juce::Colour(0xffff9900); // Warm Amber
@@ -22,7 +22,7 @@ ModulatorsPanelComponent::ModulatorsPanelComponent(juce::AudioProcessorValueTree
                            const juce::String& suffix = "", double dVal = 0.5)
     {
         s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 44, 12);
+        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 58, 13);
         s.setDoubleClickReturnValue(true, dVal);
         s.getProperties().set("accentColor", col.toString());
         if (suffix.isNotEmpty()) s.setTextValueSuffix(suffix);
@@ -146,6 +146,9 @@ ModulatorsPanelComponent::ModulatorsPanelComponent(juce::AudioProcessorValueTree
         setupDial(tur.glideSlider, tur.glideLabel, "GLIDE", colTur, "", 0.0);
 
         attachSlider(turProbIDs[i].getParamID(), tur.probSlider);
+        tur.probSlider.textFromValueFunction = [](double v) { return juce::String(juce::roundToInt(v * 100.0)) + " %"; };
+        tur.probSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
+        tur.probSlider.updateText();
         attachCombo(turLenIDs[i].getParamID(), tur.lenCombo);
         attachButton(turSyncIDs[i].getParamID(), tur.syncToggle);
         attachCombo(turSubdivIDs[i].getParamID(), tur.subdivCombo);

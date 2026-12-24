@@ -2,7 +2,7 @@
 ### Developed by **mtyas** | VST3 • CLAP • AU • Standalone (Windows / macOS / Linux)
 
 [![Latest Release](https://img.shields.io/github/v/release/mtyas/MidiFlux?color=brightgreen&label=Download%20Release%20v1.0.0)](https://github.com/mtyas/MidiFlux/releases/latest)
-[![Presets](https://img.shields.io/badge/Presets-16%20Modular%20Blocks-purple.svg)](MANUAL.md#modular-blocks)
+[![Presets](https://img.shields.io/badge/Presets-19%20Modular%20Blocks-purple.svg)](MANUAL.md#modular-blocks)
 [![Format](https://img.shields.io/badge/Formats-VST3_%7C_CLAP_%7C_AU_%7C_Standalone-green.svg)](https://github.com/free-audio/clap)
 [![Tests](https://img.shields.io/badge/Tests-13%2F13%20Passing-brightgreen.svg)]()
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20My%20Work-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/mtyas)
@@ -13,7 +13,7 @@
 > - [📥 **Download Latest Binaries (Windows / macOS / Linux)**](https://github.com/mtyas/MidiFlux/releases/latest)
 > - [📖 **Read Full User Manual (`MANUAL.md`)**](MANUAL.md)
 > - [🎛️ **Studio Ecosystem Routing (Pairs Well With)**](#-pairs-well-with-studio-ecosystem-synergy)
-> - [🧱 **16 Modular Processing Blocks**](#-16-modular-processing-blocks)
+> - [🧱 **19 Modular Processing Blocks**](#-19-modular-processing-blocks)
 
 ---
 
@@ -21,7 +21,7 @@
 
 **MidiFlux** is the **algorithmic brain** for your studio. Functioning as an intelligent neural bridge between your keyboard/DAW and your synthesizers, MidiFlux transforms simple melodies and single-finger chords into intricate polyphonic arpeggios, humanized organic grooves, and song-wide harmonic progressions.
 
-Instead of writing static piano roll notes by hand, MidiFlux provides a virtual Eurorack-style modular rack with **16 specialized processing blocks**. Stack chord generators, euclidean rhythm engines, probability gates, crescendo delays, and groove humanizers with instant **Series / Parallel routing**. Combined with an integrated, DAW-synchronized **Scale Progression Sequencer**, MidiFlux ensures that your hardware and software synthesizers remain locked in perfect harmonic synchronization while breathing with organic micro-timing variations.
+Instead of writing static piano roll notes by hand, MidiFlux provides a virtual Eurorack-style modular rack with **19 specialized processing blocks**. Stack chord generators, euclidean rhythm engines, probability gates, crescendo delays, and groove humanizers with instant **Series / Parallel routing**. Combined with an integrated, DAW-synchronized **Scale Progression Sequencer**, MidiFlux ensures that your hardware and software synthesizers remain locked in perfect harmonic synchronization while breathing with organic micro-timing variations.
 
 ---
 
@@ -105,9 +105,9 @@ MidiFlux acts as the central conductor for the **MTYAS Audio Suite**, breathing 
 
 ---
 
-## 🧱 16 Modular Processing Blocks
+## 🧱 19 Modular Processing Blocks
 
-MidiFlux includes 16 specialized modules that can be arranged in any order:
+MidiFlux includes 19 specialized modules that can be arranged in any order:
 
 1. **Chord Generator**: Diatonic chord generator with drop-2, drop-3 voicings, inversions, and customizable strum delay.
 2. **Arpeggiator**: 8 directional patterns, octave ranges (1–4), note repeat, and chord-hold latch.
@@ -125,6 +125,9 @@ MidiFlux includes 16 specialized modules that can be arranged in any order:
 14. **Transform**: Bipolar pitch and velocity mirror/inversion.
 15. **LFO / CC Modulator**: Tempo-synced MIDI CC modulation with 6 waveforms.
 16. **Pitch Mapper**: Custom arbitrary note-to-note mapping table.
+17. **Chord Follower**: Recognises the chord you hold and moves every other note onto it.
+18. **Voice Leading**: Moves each chord to the inversion closest to the one before.
+19. **Channel Spread**: Shares notes out over several MIDI channels.
 
 ---
 

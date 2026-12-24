@@ -6,6 +6,7 @@
 #include "../Parameters/ParameterIDs.h"
 #include "TransientLookAndFeel.h"
 #include "RealtimeVisualizer.h"
+#include <array>
 
 class TransientSplitPanelComponent : public juce::Component
 {
@@ -39,6 +40,21 @@ private:
 
     juce::Slider lookaheadSlider;
     juce::Label lookaheadLabel;
+
+    juce::ToggleButton sidechainButton { "SIDECHAIN" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sidechainAttachment;
+
+    /** Level, position, solo and mute of the Attack or the Body stream */
+    struct StreamStrip
+    {
+        juce::Label title, levelLabel, panLabel;
+        juce::Slider level, pan;
+        juce::TextButton solo { "SOLO" }, mute { "MUTE" };
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> levelAttachment, panAttachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> soloAttachment, muteAttachment;
+        juce::Rectangle<int> bounds;
+    };
+    std::array<StreamStrip, 2> strips;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attackAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> releaseAttachment;

@@ -120,4 +120,5 @@ public:
 protected:
     double currentSampleRate = 48000.0;
     double currentBpm = 120.0;
+    juce::Random random;
 };

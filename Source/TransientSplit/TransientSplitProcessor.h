@@ -4,9 +4,13 @@
 #include <juce_dsp/juce_dsp.h>
 #include "DSP/TransientSplitEngine.h"
 #include "Parameters/ParameterIDs.h"
+#include "Parameters/RawParams.h"
 #include "Presets/PresetManager.h"
+#include "UI/ABCompare.h"
 
-class TransientSplitProcessor : public juce::AudioProcessor
+class TransientSplitProcessor : public juce::AudioProcessor,
+                                private juce::Timer,
+                                private juce::ValueTree::Listener
 {
 public:
     TransientSplitProcessor();
@@ -42,16 +46,35 @@ public:
     TransientSplitEngine& getEngine() noexcept { return engine; }
     PresetManager& getPresetManager() noexcept { return presetManager; }
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    ABCompare& getABCompare() noexcept { return abCompare; }
 
 private:
-    void updateEngineParameters();
+    static constexpr int MaxStep = 128; // short steps keep modulation smooth at any host buffer size
+    juce::AudioBuffer<float> sidechain { 2, MaxStep };
+
+    using RawValue = OmniSplitRawParams::Value;
+
+    void updateEngineParameters(int numSamples = 0);
+    void updateXYPad(int pad, float x, float y, float speedOffset, double seconds);
+    void recordXYMotion();
+    void loadXYMotion();
+
+    void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;
+    void valueTreeRedirected(juce::ValueTree&) override;
+    void timerCallback() override;
 
     juce::UndoManager undoManager;
+    ABCompare abCompare { *this, {} };
     juce::AudioProcessorValueTreeState apvts;
+    OmniSplitRawParams raw { apvts };
     PresetManager presetManager;
     TransientSplitEngine engine;
 
     int currentProgramIndex = 0;
+    double currentSampleRate = 48000.0;
+
+    std::array<std::vector<XYMotionPoint>, 2> recordedMotion;
+    std::array<bool, 2> wasRecording {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TransientSplitProcessor)
 };

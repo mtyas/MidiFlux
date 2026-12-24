@@ -6,6 +6,7 @@
 #include "PreProcessors/MidSideSplitter.h"
 #include "PreProcessors/DynamicSplitter.h"
 #include "PreProcessors/SpectralHarmonicSplitter.h"
+#include "PreProcessors/SpectralFrameSplitter.h"
 #include "PreProcessors/PhaseSpatialSplitter.h"
 #include "EffectChain.h"
 #include "Modulation/ModEngine.h"
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <algorithm>
 #include <vector>
+#include <utility>
 
 struct VisualizerPoint
 {
@@ -45,6 +47,11 @@ public:
         midSideSplitter.prepare(currentSampleRate, currentMaxBlockSize);
         dynamicSplitter.prepare(currentSampleRate, currentMaxBlockSize);
         spectralSplitter.prepare(currentSampleRate, currentMaxBlockSize);
+        frameSplitter.prepare(currentSampleRate);
+        for (auto& line : frameDelay)
+            line.assign(static_cast<size_t>(frameSplitter.getLatencySamples() + extractor.getMaxLookaheadSamples() + 1), 0.0f);
+        for (auto& buffer : frameBuffers)
+            buffer.resize(static_cast<size_t>(currentMaxBlockSize), 0.0f);
         phaseSpatialSplitter.prepare(currentSampleRate, currentMaxBlockSize);
 
         transientChain.prepare(currentSampleRate, currentMaxBlockSize);
@@ -114,6 +121,7 @@ public:
         midSideSplitter.reset();
         dynamicSplitter.reset();
         spectralSplitter.reset();
+        resetFrameSplitter();
         phaseSpatialSplitter.reset();
         transientChain.reset();
         sustainChain.reset();
@@ -167,17 +175,48 @@ public:
     void setSpectralHarmonicParameters(float sens, float focus, float smoothingMs) noexcept
     {
         spectralSplitter.setParameters(sens, focus, smoothingMs);
+        frameSplitter.setParameters(sens, focus, smoothingMs);
     }
+
+    /** Splits tones from noise frequency by frequency. All sound is then late by the time that takes */
+    void setHighQualitySpectral(bool on) noexcept { highQualitySpectral.store(on, std::memory_order_relaxed); }
 
     void setPhaseSpatialParameters(float thresh, float windowMs, float spread) noexcept
     {
         phaseSpatialSplitter.setParameters(thresh, windowMs, spread);
     }
 
+    /** Levels of the Attack and Body streams, in dB (-60 = off) */
     void setChannelGains(float transDb, float sustDb) noexcept
     {
-        transGainLinear = (transDb <= -59.5f) ? 0.0f : std::pow(10.0f, transDb * 0.05f);
-        sustGainLinear  = (sustDb  <= -59.5f) ? 0.0f : std::pow(10.0f, sustDb  * 0.05f);
+        transGainDb = transDb;
+        sustGainDb = sustDb;
+    }
+
+    /** Positions of the Attack and Body streams, -1 (left) to 1 (right) */
+    void setChannelPans(float transPan, float sustPan) noexcept
+    {
+        transientPan = transPan;
+        sustainPan = sustPan;
+    }
+
+    void setChannelsAudible(bool trans, bool sust) noexcept
+    {
+        transientAudible = trans;
+        sustainAudible = sust;
+    }
+
+    /** Delay added to everything so the splitter can react ahead of the sound */
+    int getLookaheadSamples() const noexcept
+    {
+        return std::clamp(static_cast<int>(currentLookaheadMs * 0.001f * currentSampleRate),
+                          0, extractor.getMaxLookaheadSamples());
+    }
+
+    /** What the host has to compensate for */
+    int getLatencySamples() const noexcept
+    {
+        return getLookaheadSamples() + (highQualitySpectral.load(std::memory_order_relaxed) ? frameSplitter.getLatencySamples() : 0);
     }
 
     void setSlotInputSource(int slotIndex, int sourceChoice) noexcept
@@ -196,125 +235,22 @@ public:
     {
         if (sourceSlot < 0 || sourceSlot >= 8 || targetSlot < 0 || targetSlot >= 8)
             return false;
+
         if (sourceSlot == targetSlot)
             return true;
 
-        std::array<std::vector<int>, 8> adj;
-        for (int s = 0; s < 8; ++s)
-        {
-            const int inSrc = slotInputSources[s];
-            if (inSrc >= 17 && inSrc <= 24)
-            {
-                int upSlot = inSrc - 17;
-                if (upSlot >= 0 && upSlot < 8 && upSlot != s)
-                    adj[upSlot].push_back(s);
-            }
-
-            const int dest = slotDestinations[s];
-            if (dest >= 7 && dest <= 14) // Dest Choice for slots 1..8
-            {
-                int target = dest - 7;
-                if (target >= 0 && target < 8 && target != s)
-                    adj[s].push_back(target);
-            }
-            else if (dest == 6 && s < 7) // Next slot
-            {
-                adj[s].push_back(s + 1);
-            }
-        }
-
-        adj[sourceSlot].push_back(targetSlot);
-
-        std::array<bool, 8> visited {};
-        std::array<bool, 8> inStack {};
-
-        auto dfs = [&](auto& self, int u) -> bool
-        {
-            visited[u] = true;
-            inStack[u] = true;
-            for (int v : adj[u])
-            {
-                if (!visited[v] && self(self, v))
-                    return true;
-                if (inStack[v])
-                    return true;
-            }
-            inStack[u] = false;
-            return false;
-        };
-
-        for (int i = 0; i < 8; ++i)
-        {
-            if (!visited[i] && dfs(dfs, i))
-                return true;
-        }
-        return false;
+        // Adding the link closes a loop anywhere if no complete order exists any more
+        auto links = getSlotLinks();
+        links[static_cast<size_t>(sourceSlot)] |= static_cast<uint8_t>(1u << targetSlot);
+        std::array<int, 8> order;
+        return sortSlots(links, order) < 8;
     }
 
-    std::vector<int> getTopologicalExecutionOrder() const
+    /** Order in which each slot comes after every slot that feeds it */
+    std::array<int, 8> getTopologicalExecutionOrder() const
     {
-        std::array<std::vector<int>, 8> adj;
-        std::array<int, 8> inDegree {};
-
-        for (int s = 0; s < 8; ++s)
-        {
-            const int inSrc = slotInputSources[s];
-            if (inSrc >= 17 && inSrc <= 24)
-            {
-                int upSlot = inSrc - 17;
-                if (upSlot >= 0 && upSlot < 8 && upSlot != s)
-                {
-                    adj[upSlot].push_back(s);
-                    inDegree[s]++;
-                }
-            }
-
-            const int dest = slotDestinations[s];
-            if (dest >= 7 && dest <= 14)
-            {
-                int target = dest - 7;
-                if (target >= 0 && target < 8 && target != s)
-                {
-                    adj[s].push_back(target);
-                    inDegree[target]++;
-                }
-            }
-            else if (dest == 6 && s < 7)
-            {
-                adj[s].push_back(s + 1);
-                inDegree[s + 1]++;
-            }
-        }
-
-        std::vector<int> order;
-        std::vector<int> q;
-        for (int i = 0; i < 8; ++i)
-        {
-            if (inDegree[i] == 0)
-                q.push_back(i);
-        }
-
-        while (!q.empty())
-        {
-            int u = q.front();
-            q.erase(q.begin());
-            order.push_back(u);
-
-            for (int v : adj[u])
-            {
-                if (--inDegree[v] == 0)
-                    q.push_back(v);
-            }
-        }
-
-        if (order.size() < 8)
-        {
-            for (int i = 0; i < 8; ++i)
-            {
-                if (std::find(order.begin(), order.end(), i) == order.end())
-                    order.push_back(i);
-            }
-        }
+        std::array<int, 8> order;
+        sortSlots(getSlotLinks(), order);
         return order;
     }
 
@@ -326,13 +262,42 @@ public:
         enableLimiter = limiter;
     }
 
+    enum class OutputMode { StereoMix = 0, SplitDirect, Auto };
+
+    /** StereoMix puts every bus on the main output. SplitDirect sends Attack to the main output and Body to
+        the second one, without the effects. Auto uses whichever outputs the host has switched on. */
+    void setOutputMode(int mode) noexcept { outputMode = static_cast<OutputMode>(std::clamp(mode, 0, 2)); }
+
+    /** Plays one split on its own: 0 is off, 1 Attack, 2 Body, then in the order of the slot sources */
+    void setListen(int split) noexcept { listenSplit = std::clamp(split, 0, 15); }
+
+    /** Level-matches the processed sound to the input, and optionally outputs only what was changed */
+    void setCompare(bool matchLoudness, bool differenceOnly) noexcept
+    {
+        loudnessMatch = matchLoudness;
+        outputDifference = differenceOnly;
+    }
+
+    /** Runs the distortion effects at four times the sample rate, which removes most aliasing */
+    void setHighQualityDistortion(bool on)
+    {
+        for (int i = 0; i < EffectChain::NumSlots; ++i)
+        {
+            transientChain.getSlot(i).setHighQuality(on);
+            sustainChain.getSlot(i).setHighQuality(on);
+        }
+    }
+
+    float getMatchGainDb() const noexcept { return 20.0f * std::log10(matchGainShown.load(std::memory_order_relaxed)); }
+
     void setHostBpm(double bpm) { modEngine.setBpm(bpm); }
     void syncToHostPosition(double ppqPosition, bool isPlaying) { modEngine.syncToHostPosition(ppqPosition, isPlaying); }
 
     void process(juce::AudioBuffer<float>& mainBuffer,
                  juce::AudioBuffer<float>* aux1Buffer = nullptr,
                  juce::AudioBuffer<float>* aux2Buffer = nullptr,
-                 juce::AudioBuffer<float>* aux3Buffer = nullptr)
+                 juce::AudioBuffer<float>* aux3Buffer = nullptr,
+                 const float* const* sidechain = nullptr)
     {
         const int numSamples = mainBuffer.getNumSamples();
         const int numChannels = mainBuffer.getNumChannels();
@@ -344,11 +309,18 @@ public:
         const float* inL = mainBuffer.getReadPointer(0);
         const float* inR = (numChannels > 1) ? mainBuffer.getReadPointer(1) : inL;
 
-        for (int i = 0; i < numSamples; ++i)
+        const bool useFrames = highQualitySpectral.load(std::memory_order_relaxed);
+        if (useFrames)
         {
-            dryBufferL[i] = inL[i];
-            dryBufferR[i] = inR[i];
+            if (!framesRunning)
+                resetFrameSplitter();
+            delayForFrames(inL, inR, sidechain, numSamples);
+            inL = frameBuffers[0].data();
+            inR = frameBuffers[1].data();
+            if (sidechain)
+                sidechain = delayedSidechain;
         }
+        framesRunning = useFrames;
 
         // Apply Pre-Processor Modulations
         const float modAttack = modEngine.getOffset(ModDest::SplitAttack);
@@ -361,14 +333,26 @@ public:
             std::clamp(baseReleaseMs + modRelease * 200.0f, 10.0f, 500.0f),
             std::clamp(baseSensitivity + modSens, 0.0f, 1.0f),
             std::clamp(baseThresholdDb + modThresh * 20.0f, -60.0f, 0.0f),
-            currentDetectionMode, static_cast<int>(currentLookaheadMs * 0.001f * currentSampleRate),
-            0.0f, 0.0f, 0.0f, 0.0f, SplitSoloMode::Normal);
+            currentDetectionMode, getLookaheadSamples(),
+            transGainDb, sustGainDb, transientPan, sustainPan, SplitSoloMode::Normal);
 
         // Run Transient Extractor
         extractor.process(inL, (numChannels > 1) ? inR : nullptr,
                           transBufferL.data(), transBufferR.data(),
                           sustBufferL.data(), sustBufferR.data(),
-                          numSamples);
+                          numSamples, dryBufferL.data(), dryBufferR.data(),
+                          sidechain ? sidechain[0] : nullptr, sidechain ? sidechain[1] : nullptr);
+        if (numChannels == 1)
+            std::copy_n(dryBufferL.data(), numSamples, dryBufferR.data());
+
+        applySplitBalance(numSamples);
+        meterTrans.store(extractor.getTransientMeterLevel(), std::memory_order_relaxed);
+        meterSust.store(extractor.getSustainMeterLevel(), std::memory_order_relaxed);
+
+        // Everything from here on uses the delayed input, so it stays in time with the Attack and
+        // Body streams when lookahead is on
+        inL = dryBufferL.data();
+        inR = dryBufferR.data();
 
         // Apply Filter Bank Modulations
         const ModDest fFreqDests[3] = { ModDest::Filt1Freq, ModDest::Filt2Freq, ModDest::Filt3Freq };
@@ -410,13 +394,28 @@ public:
         dynamicSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
                                 dynHighBufferL.data(), dynHighBufferR.data(),
                                 dynLowBufferL.data(), dynLowBufferR.data(),
-                                numSamples);
+                                numSamples,
+                                sidechain ? sidechain[0] : nullptr, sidechain ? sidechain[1] : nullptr);
 
         // Run Spectral & Harmonic Decomposition
-        spectralSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
-                                 harmonicBufferL.data(), harmonicBufferR.data(),
-                                 noiseBufferL.data(), noiseBufferR.data(),
-                                 numSamples);
+        if (useFrames)
+        {
+            const float* const undelayed[2] = { frameBuffers[4].data(), frameBuffers[5].data() };
+            float* const harmonic[2] = { harmonicBufferL.data(), harmonicBufferR.data() };
+            frameSplitter.process(undelayed, harmonic, numSamples);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                noiseBufferL[i] = inL[i] - harmonicBufferL[i];
+                noiseBufferR[i] = inR[i] - harmonicBufferR[i];
+            }
+        }
+        else
+        {
+            spectralSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
+                                     harmonicBufferL.data(), harmonicBufferR.data(),
+                                     noiseBufferL.data(), noiseBufferR.data(),
+                                     numSamples);
+        }
 
         // Run Phase & Spatial Splitting
         phaseSpatialSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
@@ -440,29 +439,7 @@ public:
             const int inChoice = slotInputSources[s];
             if (inChoice >= 1 && inChoice <= 16)
             {
-                const float* rootL = inL;
-                const float* rootR = inR;
-
-                switch (inChoice)
-                {
-                    case 1: rootL = inL; rootR = inR; break;                                  // Stereo In
-                    case 2: rootL = transBufferL.data(); rootR = transBufferR.data(); break;  // Attack
-                    case 3: rootL = sustBufferL.data();  rootR = sustBufferR.data();  break;  // Body
-                    case 4: rootL = filt1BufferL.data(); rootR = filt1BufferR.data(); break;  // Filter 1
-                    case 5: rootL = filt2BufferL.data(); rootR = filt2BufferR.data(); break;  // Filter 2
-                    case 6: rootL = filt3BufferL.data(); rootR = filt3BufferR.data(); break;  // Filter 3
-                    case 7: rootL = leftBufferL.data();  rootR = leftBufferR.data();  break;  // Left (L)
-                    case 8: rootL = rightBufferL.data(); rootR = rightBufferR.data(); break;  // Right (R)
-                    case 9: rootL = midBufferL.data();   rootR = midBufferR.data();   break;  // Mid (M)
-                    case 10: rootL = sideBufferL.data(); rootR = sideBufferR.data();  break;  // Side (S)
-                    case 11: rootL = dynHighBufferL.data(); rootR = dynHighBufferR.data(); break; // Dynamic High
-                    case 12: rootL = dynLowBufferL.data();  rootR = dynLowBufferR.data();  break; // Dynamic Low
-                    case 13: rootL = harmonicBufferL.data(); rootR = harmonicBufferR.data(); break; // Harmonic
-                    case 14: rootL = noiseBufferL.data();    rootR = noiseBufferR.data();    break; // Noise
-                    case 15: rootL = inPhaseBufferL.data();  rootR = inPhaseBufferR.data();  break; // In-Phase
-                    case 16: rootL = spatialBufferL.data();  rootR = spatialBufferR.data();  break; // Spatial
-                }
-
+                const auto [rootL, rootR] = getSplit(inChoice, inL, inR);
                 std::copy_n(rootL, numSamples, modularSlotBufferL[s].begin());
                 std::copy_n(rootR, numSamples, modularSlotBufferR[s].begin());
             }
@@ -609,8 +586,19 @@ public:
 
         const bool hasAuxBuses = (aux1Buffer != nullptr || aux2Buffer != nullptr || aux3Buffer != nullptr);
 
-        // If no auxiliary DAW buses active, sum all 4 buses into Bus 1 for stereo listening
-        if (!hasAuxBuses)
+        if (outputMode == OutputMode::SplitDirect)
+        {
+            std::copy_n(transBufferL.data(), numSamples, bus1AccumL.data());
+            std::copy_n(transBufferR.data(), numSamples, bus1AccumR.data());
+            std::copy_n(sustBufferL.data(), numSamples, bus2AccumL.data());
+            std::copy_n(sustBufferR.data(), numSamples, bus2AccumR.data());
+            for (auto* bus : { &bus3AccumL, &bus3AccumR, &bus4AccumL, &bus4AccumR })
+                std::fill_n(bus->data(), numSamples, 0.0f);
+        }
+
+        // Sum all 4 buses into Bus 1 when the host has no other outputs on, or when asked to
+        const bool sumToMain = !hasAuxBuses || outputMode == OutputMode::StereoMix;
+        if (sumToMain)
         {
             for (int i = 0; i < numSamples; ++i)
             {
@@ -618,6 +606,24 @@ public:
                 bus1AccumR[i] += bus2AccumR[i] + bus3AccumR[i] + bus4AccumR[i];
             }
         }
+
+        // Listen replaces everything with one split
+        if (listenSplit > 0)
+        {
+            const auto [splitL, splitR] = getSplit(listenSplit + 1, inL, inR);
+            std::copy_n(splitL, numSamples, bus1AccumL.data());
+            std::copy_n(splitR, numSamples, bus1AccumR.data());
+        }
+        if (sumToMain || listenSplit > 0)
+            for (auto* bus : { &bus2AccumL, &bus2AccumR, &bus3AccumL, &bus3AccumR, &bus4AccumL, &bus4AccumR })
+                std::fill_n(bus->data(), numSamples, 0.0f);
+
+        // Split Direct and Listen are heard as they are: dry signal would only be mixed back in
+        const float wetMix = (outputMode == OutputMode::SplitDirect || listenSplit > 0) ? 1.0f : masterDryWet;
+        const float dryMix = 1.0f - wetMix;
+        const float matchTarget = updateLoudnessMatch(numSamples);
+        const float matchStep = (matchTarget - matchGain) / static_cast<float>(numSamples);
+        const float differenceDry = (outputDifference && listenSplit == 0) ? 1.0f : 0.0f;
 
         float* outMainL = mainBuffer.getWritePointer(0);
         float* outMainR = (numChannels > 1) ? mainBuffer.getWritePointer(1) : outMainL;
@@ -631,8 +637,11 @@ public:
             const float drySampleR = dryBufferR[i];
 
             // Master Dry/Wet & Gain for Bus 1 (Main)
-            float finalL = (drySampleL * (1.0f - masterDryWet) + bus1AccumL[i] * masterDryWet) * masterGainLinear;
-            float finalR = (drySampleR * (1.0f - masterDryWet) + bus1AccumR[i] * masterDryWet) * masterGainLinear;
+            matchGain += matchStep;
+            const float wetGain = wetMix * matchGain;
+            const float dryGain = dryMix - differenceDry;
+            float finalL = (drySampleL * dryGain + bus1AccumL[i] * wetGain) * masterGainLinear;
+            float finalR = (drySampleR * dryGain + bus1AccumR[i] * wetGain) * masterGainLinear;
 
             if (enableLimiter)
             {
@@ -658,6 +667,9 @@ public:
                 visWriteIndex.store((wIdx + 1) % VisualizerBufferSize, std::memory_order_relaxed);
             }
         }
+
+        matchGain = matchTarget;
+        matchGainShown.store(matchTarget, std::memory_order_relaxed);
 
         // Render Aux Buses if DAW requested them
         auto renderAuxBus = [numSamples, this](juce::AudioBuffer<float>* buf, const std::vector<float>& accL, const std::vector<float>& accR)
@@ -699,6 +711,171 @@ public:
     int getVisualizerWriteIndex() const noexcept { return visWriteIndex.load(std::memory_order_relaxed); }
 
 private:
+    /** The left and right signal of a slot source, 1 (Stereo In) to 16 (Spatial) */
+    std::pair<const float*, const float*> getSplit(int choice, const float* inL, const float* inR) const noexcept
+    {
+        switch (choice)
+        {
+            case 2:  return { transBufferL.data(), transBufferR.data() };
+            case 3:  return { sustBufferL.data(), sustBufferR.data() };
+            case 4:  return { filt1BufferL.data(), filt1BufferR.data() };
+            case 5:  return { filt2BufferL.data(), filt2BufferR.data() };
+            case 6:  return { filt3BufferL.data(), filt3BufferR.data() };
+            case 7:  return { leftBufferL.data(), leftBufferR.data() };
+            case 8:  return { rightBufferL.data(), rightBufferR.data() };
+            case 9:  return { midBufferL.data(), midBufferR.data() };
+            case 10: return { sideBufferL.data(), sideBufferR.data() };
+            case 11: return { dynHighBufferL.data(), dynHighBufferR.data() };
+            case 12: return { dynLowBufferL.data(), dynLowBufferR.data() };
+            case 13: return { harmonicBufferL.data(), harmonicBufferR.data() };
+            case 14: return { noiseBufferL.data(), noiseBufferR.data() };
+            case 15: return { inPhaseBufferL.data(), inPhaseBufferR.data() };
+            case 16: return { spatialBufferL.data(), spatialBufferR.data() };
+            default: return { inL, inR };
+        }
+    }
+
+    void resetFrameSplitter() noexcept
+    {
+        frameSplitter.reset();
+        for (auto& line : frameDelay)
+            std::fill(line.begin(), line.end(), 0.0f);
+        frameDelayPos = 0;
+    }
+
+    /** Fills frameBuffers: 0 and 1 are the input as late as the frame splitter's output, 2 and 3 the sidechain, and
+        4 and 5 the input for the frame splitter, which is only as late as the lookahead */
+    void delayForFrames(const float* inL, const float* inR, const float* const* sidechain, int numSamples) noexcept
+    {
+        const float* const in[4] = { inL, inR, sidechain ? sidechain[0] : nullptr, sidechain ? sidechain[1] : nullptr };
+        const int length = static_cast<int>(frameDelay[0].size());
+        const int late = frameSplitter.getLatencySamples(), lookahead = getLookaheadSamples();
+        for (int c = 0; c < 4; ++c)
+        {
+            int pos = frameDelayPos;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                frameDelay[c][pos] = in[c] ? in[c][i] : 0.0f;
+                frameBuffers[c][i] = frameDelay[c][(pos + length - late) % length];
+                if (c < 2)
+                    frameBuffers[4 + c][i] = frameDelay[c][(pos + length - lookahead) % length];
+                if (++pos == length)
+                    pos = 0;
+            }
+            if (c == 3)
+                frameDelayPos = pos;
+        }
+        delayedSidechain[0] = frameBuffers[2].data();
+        delayedSidechain[1] = sidechain && sidechain[1] ? frameBuffers[3].data() : nullptr;
+    }
+
+    /** Follows the average power of the input and the processed sound over about a second, and returns the
+        gain that makes them equal. Holds its value in silence. */
+    float updateLoudnessMatch(int numSamples) noexcept
+    {
+        if (!loudnessMatch || listenSplit > 0)
+        {
+            matchDryPower = matchWetPower = 0.0;
+            return 1.0f;
+        }
+
+        double dry = 0.0, wet = 0.0;
+        for (int i = 0; i < numSamples; ++i)
+        {
+            dry += dryBufferL[i] * dryBufferL[i] + dryBufferR[i] * dryBufferR[i];
+            wet += bus1AccumL[i] * bus1AccumL[i] + bus1AccumR[i] * bus1AccumR[i];
+        }
+        const double blockTime = numSamples / currentSampleRate;
+        if (dry / numSamples > 1.0e-7)
+        {
+            const double keep = std::exp(-blockTime / 0.8);
+            matchDryPower += (dry - matchDryPower * numSamples) * (1.0 - keep) / numSamples;
+            matchWetPower += (wet - matchWetPower * numSamples) * (1.0 - keep) / numSamples;
+        }
+        if (matchDryPower < 1.0e-9 || matchWetPower < 1.0e-9)
+            return matchGain;
+
+        const float wanted = std::clamp(static_cast<float>(std::sqrt(matchDryPower / matchWetPower)), 0.0631f, 15.85f);
+        return matchGain + (wanted - matchGain) * static_cast<float>(1.0 - std::exp(-blockTime / 0.15));
+    }
+
+    using SlotLinks = std::array<uint8_t, 8>; // for each slot, one bit per slot it feeds
+
+    SlotLinks getSlotLinks() const noexcept
+    {
+        SlotLinks links {};
+        const auto link = [&links](int from, int to)
+        {
+            if (from != to)
+                links[static_cast<size_t>(from)] |= static_cast<uint8_t>(1u << to);
+        };
+
+        for (int s = 0; s < 8; ++s)
+        {
+            const int source = slotInputSources[s];
+            if (source >= 17 && source <= 24) // from slot 1..8
+                link(source - 17, s);
+
+            const int dest = slotDestinations[s];
+            if (dest >= 7 && dest <= 14) // to slot 1..8
+                link(s, dest - 7);
+            else if (dest == 6 && s < 7) // to the next slot
+                link(s, s + 1);
+        }
+        return links;
+    }
+
+    /** Fills order and returns how many slots could be placed; the rest, which feed each other in a
+        loop, follow in number order */
+    static int sortSlots(const SlotLinks& links, std::array<int, 8>& order) noexcept
+    {
+        uint32_t placed = 0;
+        int count = 0;
+        for (bool progress = true; progress;)
+        {
+            progress = false;
+            for (int s = 0; s < 8; ++s)
+            {
+                if ((placed >> s) & 1u) continue;
+
+                bool waiting = false;
+                for (int from = 0; from < 8; ++from)
+                    waiting = waiting || (!((placed >> from) & 1u) && ((links[static_cast<size_t>(from)] >> s) & 1u));
+                if (waiting) continue;
+
+                placed |= 1u << s;
+                order[static_cast<size_t>(count++)] = s;
+                progress = true;
+            }
+        }
+
+        const int sorted = count;
+        for (int s = 0; s < 8; ++s)
+            if (!((placed >> s) & 1u))
+                order[static_cast<size_t>(count++)] = s;
+        return sorted;
+    }
+
+    /** Split Balance: -1 keeps only the Attack stream, 1 only the Body stream, 0 both in full */
+    void applySplitBalance(int numSamples) noexcept
+    {
+        const auto apply = [numSamples](std::vector<float>& left, std::vector<float>& right, float& level, float target)
+        {
+            if (level == 1.0f && target == 1.0f) return;
+
+            const float step = (target - level) / static_cast<float>(numSamples);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                level += step;
+                left[i] *= level;
+                right[i] *= level;
+            }
+            level = target;
+        };
+        apply(transBufferL, transBufferR, smoothedTransLevel, transientAudible ? std::min(1.0f, 1.0f - masterBalance) : 0.0f);
+        apply(sustBufferL, sustBufferR, smoothedSustLevel, sustainAudible ? std::min(1.0f, 1.0f + masterBalance) : 0.0f);
+    }
+
     double currentSampleRate = 48000.0;
     int currentMaxBlockSize = 512;
     int currentEngineMode = 0;
@@ -730,8 +907,14 @@ private:
     std::array<bool, 3> baseFilterSolo = { false, false, false };
     std::array<bool, 3> baseFilterMute = { false, false, false };
 
-    float transGainLinear = 1.0f;
-    float sustGainLinear = 1.0f;
+    float transGainDb = 0.0f;
+    float sustGainDb = 0.0f;
+    float transientPan = 0.0f;
+    float sustainPan = 0.0f;
+    bool transientAudible = true;
+    bool sustainAudible = true;
+    float smoothedTransLevel = 1.0f;
+    float smoothedSustLevel = 1.0f;
 
     std::array<int, 8> slotInputSources;
     std::array<int, 8> slotDestinations;
@@ -740,6 +923,15 @@ private:
     float masterDryWet = 1.0f;
     float masterGainLinear = 1.0f;
     bool enableLimiter = true;
+
+    OutputMode outputMode = OutputMode::Auto;
+    int listenSplit = 0;
+    bool loudnessMatch = false;
+    bool outputDifference = false;
+    double matchDryPower = 0.0;
+    double matchWetPower = 0.0;
+    float matchGain = 1.0f;
+    std::atomic<float> matchGainShown { 1.0f };
 
     std::vector<float> dryBufferL, dryBufferR;
     std::vector<float> transBufferL, transBufferR;
@@ -766,6 +958,14 @@ private:
     std::vector<float> bus4AccumL, bus4AccumR;
 
     std::atomic<float> meterInput { 0.0f };
+
+    SpectralFrameSplitter frameSplitter;
+    std::atomic<bool> highQualitySpectral { false };
+    bool framesRunning = false;
+    std::array<std::vector<float>, 4> frameDelay;
+    std::array<std::vector<float>, 6> frameBuffers;
+    int frameDelayPos = 0;
+    const float* delayedSidechain[2] {};
     std::atomic<float> meterOutput { 0.0f };
     std::atomic<float> meterTrans { 0.0f };
     std::atomic<float> meterSust { 0.0f };

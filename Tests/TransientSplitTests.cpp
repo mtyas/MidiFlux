@@ -1,5 +1,8 @@
 #include <juce_core/juce_core.h>
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "ABCompareTest.h"
+#include "PresetBoxTest.h"
+#include "../Source/TransientSplit/Parameters/SavedState.h"
 #include "../Source/TransientSplit/DSP/TransientExtractor.h"
 #include "../Source/TransientSplit/DSP/EffectChain.h"
 #include "../Source/TransientSplit/DSP/TransientSplitEngine.h"
@@ -14,8 +17,11 @@
 #include "../Source/TransientSplit/DSP/Effects/DelayPingPongEffect.h"
 #include "../Source/TransientSplit/Parameters/ParameterIDs.h"
 #include "../Source/TransientSplit/Presets/FactoryPresets.h"
+#include "../Source/TransientSplit/TransientSplitProcessor.h"
 #include <iostream>
+#include "AllocationCounter.h"
 #include <cassert>
+#include <functional>
 #include <cmath>
 
 void testTransientExtractorComplementarySum()
@@ -130,7 +136,11 @@ void testModularSlotBypassMutingAndActiveRouting()
         engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
         engine.setChannelGains(0.0f, 0.0f); // Unity bank gains
 
-        // 1. When testSlot is on Bypass (default), it must output silence
+        EffectChain& chain = (testSlot < 4) ? engine.getTransientChain() : engine.getSustainChain();
+        const int slotInChain = (testSlot < 4) ? testSlot : (testSlot - 4);
+
+        // 1. When testSlot is switched off, it must output silence
+        chain.setSlotBypass(slotInChain, true);
         engine.setSlotInputSource(testSlot, 1); // Stereo In (1)
         engine.setSlotRouting(testSlot, 1);     // Bus 1 Main Out (1)
 
@@ -150,8 +160,7 @@ void testModularSlotBypassMutingAndActiveRouting()
         }
 
         // 2. When testSlot is active (e.g. Overdrive), it outputs audio
-        EffectChain& chain = (testSlot < 4) ? engine.getTransientChain() : engine.getSustainChain();
-        const int slotInChain = (testSlot < 4) ? testSlot : (testSlot - 4);
+        chain.setSlotBypass(slotInChain, false);
         chain.setSlotType(slotInChain, EffectType::Overdrive);
         chain.setSlotParameters(slotInChain, 0.5f, 0.5f, 0.0f, 0.0f, 0.5f, 1.0f);
 
@@ -481,7 +490,21 @@ void testAllEffectTypesStability()
 
     for (auto type : types)
     {
-        slot.setType(type);
+        {
+            // Automation and modulation change these on the audio thread, so nothing may allocate
+            const AllocationCounter counter;
+            slot.setType(type);
+            for (int step = 0; step < 50; ++step)
+            {
+                const float v = static_cast<float>(step) / 49.0f;
+                slot.setParameters(v, 1.0f - v, v, 1.0f - v, v, 0.5f);
+                slot.process(bufL.data(), bufR.data(), blockSize);
+            }
+            if (counter.count() > 0)
+                std::cout << "effect " << static_cast<int>(type) << ": " << counter.count() << " allocations ";
+            assert(counter.count() == 0);
+        }
+
         slot.reset();
         slot.setParameters(0.8f, 0.7f, 0.5f, 0.4f, 0.6f, 1.0f);
 
@@ -783,6 +806,444 @@ void testPhaseSpatialSplitterDecomposition()
     std::cout << "PASSED!" << std::endl;
 }
 
+void testStreamControlsAndLookahead()
+{
+    std::cout << "[TEST] Attack/Body level, solo, mute, balance and lookahead timing... ";
+
+    const auto run = [](const std::function<void(TransientSplitEngine&)>& setUp)
+    {
+        TransientSplitEngine engine;
+        engine.prepare(48000.0, 128);
+        setUp(engine);
+
+        juce::AudioBuffer<float> buffer(2, 128);
+        std::array<double, 2> energy {};
+        juce::Random random(3);
+        for (int b = 0; b < 200; ++b)
+        {
+            for (int i = 0; i < 128; ++i)
+            {
+                const float burst = (b % 40) < 2 ? 0.8f : 0.1f;
+                const float v = (random.nextFloat() * 2.0f - 1.0f) * burst;
+                buffer.setSample(0, i, v);
+                buffer.setSample(1, i, v);
+            }
+            engine.process(buffer);
+            if (b >= 40)
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 128; ++i)
+                        energy[(size_t) ch] += buffer.getSample(ch, i) * buffer.getSample(ch, i);
+        }
+        return energy;
+    };
+
+    // Attack stream into slot 1 (an empty, switched-on slot), nothing else
+    const auto attackOnly = [](TransientSplitEngine& e)
+    {
+        for (int s = 0; s < 8; ++s)
+            e.setSlotRouting(s, 0);
+        e.setSlotInputSource(0, 2);
+        e.setSlotRouting(0, 1);
+        e.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+    };
+
+    const auto plain = run(attackOnly);
+    assert(plain[0] > 0.0);
+    const auto quieter = run([&](auto& e) { attackOnly(e); e.setChannelGains(-6.0f, 0.0f); });
+    assert(std::abs(quieter[0] / plain[0] - 0.2512) < 0.01);
+    const auto muted = run([&](auto& e) { attackOnly(e); e.setChannelsAudible(false, true); });
+    assert(muted[0] < plain[0] * 0.001);
+    const auto panned = run([&](auto& e) { attackOnly(e); e.setChannelPans(-1.0f, 0.0f); });
+    assert(panned[1] < panned[0] * 0.001);
+    const auto toBody = run([&](auto& e) { attackOnly(e); e.setMasterParameters(1.0f, 1.0f, 0.0f, false); });
+    assert(toBody[0] < plain[0] * 0.001);
+
+    // With lookahead the Attack stream, the Body stream and the plain input must all be delayed alike:
+    // Attack + Body - Input cancels, and the output is the input moved by the reported latency
+    const float busHeadroom = std::sqrt(0.5f); // two slots feed the bus
+    for (const float lookaheadMs : { 0.0f, 3.0f, 10.0f })
+    {
+        TransientSplitEngine engine;
+        engine.prepare(48000.0, 128);
+        for (int s = 0; s < 8; ++s)
+            engine.setSlotRouting(s, 0);
+        for (int s = 0; s < 2; ++s)
+        {
+            engine.setSlotInputSource(s, 2 + s);
+            engine.setSlotRouting(s, 1);
+        }
+        engine.setSplitParameters(5.0f, 80.0f, 0.5f, -40.0f, static_cast<DetectionMode>(0), lookaheadMs);
+        engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+
+        const int latency = engine.getLookaheadSamples();
+        assert(latency == static_cast<int>(lookaheadMs * 48.0f + 0.01f));
+
+        std::vector<float> in(128 * 60), out;
+        juce::Random random(5);
+        for (auto& v : in) v = random.nextFloat() * 0.4f - 0.2f;
+        for (size_t pos = 0; pos < in.size(); pos += 128)
+        {
+            juce::AudioBuffer<float> buffer(2, 128);
+            buffer.copyFrom(0, 0, in.data() + pos, 128);
+            buffer.copyFrom(1, 0, in.data() + pos, 128);
+            engine.process(buffer);
+            out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 128);
+        }
+        for (size_t i = 2048; i < in.size(); ++i)
+            assert(std::abs(out[i] - in[i - (size_t) latency] * busHeadroom) < 0.001f);
+    }
+
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testOutputModesListenAndCompare()
+{
+    std::cout << "Testing output routing, Listen, loudness match and difference... ";
+    TransientSplitEngine engine;
+    juce::Random random(11);
+
+    struct Result { double main, aux, mainError; };
+    // Runs noise through one effect-free slot on bus 2 and measures the outputs; mainError compares the
+    // main output with the input times expected
+    const auto run = [&](float expected, bool withAux)
+    {
+        engine.prepare(48000.0, 256);
+        for (int s = 0; s < 8; ++s)
+        {
+            engine.setSlotInputSource(s, s == 0 ? 1 : 0);
+            engine.setSlotRouting(s, s == 0 ? 2 : 0);
+            auto& chain = s < 4 ? engine.getTransientChain() : engine.getSustainChain();
+            chain.setSlotBypass(s % 4, s != 0);
+        }
+        Result r { 0.0, 0.0, 0.0 };
+        for (int block = 0; block < 1500; ++block)
+        {
+            juce::AudioBuffer<float> main(2, 256), aux(2, 256), in(2, 256);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 256; ++i)
+                    in.setSample(ch, i, random.nextFloat() * 0.2f - 0.1f);
+            main.makeCopyOf(in);
+            aux.clear();
+            engine.process(main, withAux ? &aux : nullptr);
+            if (block < 1400) continue;
+            for (int i = 0; i < 256; ++i)
+            {
+                r.main += std::abs(main.getSample(0, i));
+                r.aux += std::abs(aux.getSample(0, i));
+                r.mainError = std::max(r.mainError, (double) std::abs(main.getSample(0, i) - expected * in.getSample(0, i)));
+            }
+        }
+        return r;
+    };
+
+    engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+
+    engine.setOutputMode(2); // Auto: the slot plays on the aux output only
+    auto r = run(0.0f, true);
+    assert(r.main < 1.0e-3 && r.aux > 1.0);
+    r = run(1.0f, false); // and on the main output when the host has no other outputs
+    assert(r.mainError < 1.0e-3);
+
+    engine.setOutputMode(0); // Stereo Mix: on the main output even though aux is on
+    r = run(1.0f, true);
+    assert(r.mainError < 1.0e-3 && r.aux < 1.0e-6);
+
+    engine.setOutputMode(1); // Split Direct: Attack and Body, which add up to the input
+    r = run(1.0f, false);
+    assert(r.mainError < 1.0e-3);
+    r = run(1.0f, true);
+    assert(r.aux > 1.0 && r.main > 0.0);
+
+    engine.setOutputMode(2);
+    engine.setListen(8); // Mid of two unrelated channels is their average
+    r = run(0.0f, true);
+    assert(r.main > 1.0 && r.aux < 1.0e-6);
+    engine.setListen(0);
+
+    engine.getTransientChain().setSlotLevels(0, 0.0f, -12.0f);
+    engine.setCompare(true, false);
+    r = run(1.0f, false);
+    assert(r.mainError < 0.004); // 12 dB quieter, brought back level
+    assert(std::abs(engine.getMatchGainDb() - 12.0f) < 0.3f);
+
+    engine.getTransientChain().setSlotLevels(0, 0.0f, 0.0f);
+    engine.setCompare(false, true);
+    r = run(0.0f, false);
+    assert(r.mainError < 1.0e-3); // nothing changed, so the difference is silence
+
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testXYMotionLoop()
+{
+    std::cout << "Testing recorded XY motion... ";
+    std::vector<XYMotionPoint> points;
+    for (int i = 0; i < 60; ++i)
+        points.push_back({ i / 30.0f - 1.0f, 1.0f - i / 30.0f });
+
+    const auto restored = XYMotionLoop::fromText(XYMotionLoop::toText(points));
+    assert(restored.size() == points.size());
+    for (size_t i = 0; i < points.size(); ++i)
+        assert(std::abs(restored[i].x - points[i].x) < 1.0e-4f && std::abs(restored[i].y - points[i].y) < 1.0e-4f);
+    assert(XYMotionLoop::fromText("not base64 !!").empty() && XYMotionLoop::fromText({}).empty());
+
+    XYMotionLoop loop;
+    XYMotionPoint p { 0.3f, 0.4f };
+    assert(!loop.advance(true, 0.01, 1.0f, p) && p.x == 0.3f); // nothing recorded: the pad keeps its place
+    loop.setPoints(restored);
+    assert(loop.advance(true, 0.5, 1.0f, p) && std::abs(p.x) < 0.01f); // half way through one second
+    assert(loop.advance(true, 0.125, 2.0f, p) && std::abs(p.x - 0.5f) < 0.01f); // speed doubles the step
+    assert(loop.advance(true, 0.5, 1.0f, p) && std::abs(p.x + 0.5f) < 0.01f); // and it starts again
+    assert(!loop.advance(false, 0.01, 1.0f, p));
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testOldProjectsKeepTheirRouting()
+{
+    std::cout << "Testing that older projects keep their routing... ";
+    juce::ValueTree routing("PARAM", { { "id", "output_routing_mode" }, { "value", 0.0f } });
+    juce::ValueTree old("Parameters", {}, { routing });
+    SavedState::upgrade(old);
+    assert((float) old.getChild(0)["value"] == 2.0f);
+    old.getChild(0).setProperty("value", 0.0f, nullptr);
+    SavedState::upgrade(old); // already current: the user's own choice stays
+    assert((float) old.getChild(0)["value"] == 0.0f);
+    std::cout << "PASSED!" << std::endl;
+}
+
+/** Level of everything that is not a multiple of the played frequency, relative to the played note */
+static double measureAliasing(EffectType type, bool hq, double frequency)
+{
+    const double sampleRate = 48000.0;
+    EffectSlot slot;
+    slot.prepare(sampleRate, 128);
+    slot.setBypassed(false);
+    slot.setHighQuality(hq);
+    slot.setType(type);
+    slot.setLevels(0.0f, 0.0f);
+
+    constexpr int order = 14, size = 1 << order;
+    const int cycles = juce::roundToInt(frequency * size / sampleRate); // whole cycles, so harmonics fall on single bins
+    std::vector<float> left(size * 2), right(size * 2), spectrum(size * 2, 0.0f);
+    for (int i = 0; i < size * 2; ++i)
+        left[(size_t) i] = right[(size_t) i] = 0.5f * (float) std::sin(juce::MathConstants<double>::twoPi * cycles * i / size);
+    for (int pos = 0; pos < size * 2; pos += 128)
+    {
+        slot.setParameters(0.7f, 1.0f, 0.5f, 0.3f, 0.5f, 1.0f);
+        slot.process(left.data() + pos, right.data() + pos, 128);
+    }
+    std::copy_n(left.begin() + size, size, spectrum.begin());
+    juce::dsp::FFT(order).performFrequencyOnlyForwardTransform(spectrum.data());
+
+    double wanted = 0.0, other = 0.0;
+    for (int bin = 8; bin < size * 18000 / 48000; ++bin)
+        (bin % cycles == 0 ? wanted : other) += spectrum[(size_t) bin] * spectrum[(size_t) bin];
+    return 10.0 * std::log10(other / wanted + 1.0e-20);
+}
+
+void testHighQualityDistortion()
+{
+    std::cout << "Testing HQ distortion..." << std::endl;
+    for (const auto type : { EffectType::DistortionHardClip, EffectType::DistortionTube, EffectType::DistortionWavefolder,
+                             EffectType::FuzzGermanium, EffectType::FuzzOctave, EffectType::Overdrive })
+    {
+        const double normal = measureAliasing(type, false, 5273.0), hq = measureAliasing(type, true, 5273.0);
+        std::cout << "  - " << EffectSlot::getEffectName(type) << ": aliasing " << normal << " dB, with HQ " << hq << " dB" << std::endl;
+        assert(hq < normal - 6.0 || hq < -60.0);
+    }
+
+    // Low notes keep their level, and other effects are not touched
+    const auto level = [](EffectType type, bool hq)
+    {
+        EffectSlot slot;
+        slot.prepare(48000.0, 128);
+        slot.setBypassed(false);
+        slot.setHighQuality(hq);
+        slot.setType(type);
+        double sum = 0.0;
+        for (int block = 0; block < 200; ++block)
+        {
+            float left[128], right[128];
+            for (int i = 0; i < 128; ++i)
+                left[i] = right[i] = 0.3f * (float) std::sin((block * 128 + i) * 0.02);
+            slot.setParameters(0.5f, 0.6f, 0.5f, 0.3f, 0.5f, 1.0f);
+            slot.process(left, right, 128);
+            if (block > 50)
+                for (const float x : left) sum += x * x;
+        }
+        return 10.0 * std::log10(sum);
+    };
+    for (int t = 10; t <= 16; ++t)
+        assert(std::abs(level(static_cast<EffectType>(t), true) - level(static_cast<EffectType>(t), false)) < 0.6);
+    assert(level(EffectType::EqualizerTilt, true) == level(EffectType::EqualizerTilt, false));
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testSidechainSplitting()
+{
+    std::cout << "Testing splitting from the sidechain... ";
+    const juce::ScopedJuceInitialiser_GUI init;
+    TransientSplitProcessor plugin;
+    const auto set = [&](const juce::ParameterID& id, float value)
+    {
+        auto* p = plugin.getAPVTS().getParameter(id.getParamID());
+        p->setValueNotifyingHost(p->convertTo0to1(value));
+    };
+    // A steady tone, and clicks on the sidechain every 0.25 s
+    const auto attackEnergy = [&](juce::AudioChannelSet main, juce::AudioChannelSet side)
+    {
+        auto layout = plugin.getBusesLayout();
+        layout.inputBuses.getReference(0) = main;
+        layout.inputBuses.getReference(1) = side;
+        const bool accepted = plugin.setBusesLayout(layout);
+        assert(accepted);
+        plugin.setRateAndBufferSizeDetails(48000.0, 500);
+        plugin.prepareToPlay(48000.0, 500);
+        const int mainIns = main.size(), channels = juce::jmax(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels());
+        juce::AudioBuffer<float> buffer(channels, 500);
+        juce::MidiBuffer midi;
+        double near = 0.0, far = 0.0;
+        for (int pos = 0; pos < 96000; pos += 500)
+        {
+            buffer.clear();
+            for (int i = 0; i < 500; ++i)
+            {
+                const int t = (pos + i) % 12000;
+                for (int ch = 0; ch < mainIns; ++ch)
+                    buffer.setSample(ch, i, 0.3f * (float) std::sin((pos + i) * 0.05));
+                for (int ch = mainIns; ch < plugin.getTotalNumInputChannels(); ++ch)
+                    buffer.setSample(ch, i, t < 2000 ? 0.8f * std::exp(-t / 300.0f) * (float) std::sin(t * 0.3) : 0.0f);
+            }
+            plugin.processBlock(buffer, midi);
+            for (int i = 0; i < 500; ++i)
+            {
+                const int t = (pos + i) % 12000;
+                const float x = buffer.getSample(1, i);
+                if (pos >= 48000) (t < 1000 ? near : far) += x * x;
+            }
+        }
+        return std::pair<double, double> { near, far };
+    };
+    set(IDs::listen, 1.0f); // Attack
+    set(IDs::transientThreshold, -50.0f);
+    const auto stereo = juce::AudioChannelSet::stereo(), mono = juce::AudioChannelSet::mono(), none = juce::AudioChannelSet::disabled();
+
+    const auto off = attackEnergy(stereo, stereo);
+    set(IDs::splitSidechain, 1.0f);
+    const auto on = attackEnergy(stereo, stereo);
+    assert(on.first > 20.0 * off.first && on.first > 5.0 * on.second); // the clicks cut the tone
+    const auto monoSide = attackEnergy(stereo, mono), monoBoth = attackEnergy(mono, mono);
+    assert(std::abs(monoSide.first / on.first - 1.0) < 1.0e-3);
+    assert(std::abs(monoBoth.first / on.first - 1.0) < 1.0e-3);
+
+    // Nothing connected: as if it were off
+    const auto unconnected = attackEnergy(stereo, none);
+    assert(std::abs(unconnected.first - off.first) <= 1.0e-6 + off.first * 1.0e-3);
+
+    // The dynamic splitter follows it too
+    set(IDs::listen, 10.0f); // Dynamic High
+    set(IDs::dynSplitRelease, 10.0f);
+    set(IDs::dynSplitThreshold, -26.0f);
+    const auto loud = attackEnergy(stereo, stereo);
+    assert(loud.first > 5.0 * loud.second);
+
+    // A project from before these switches existed opens with them off
+    juce::MemoryBlock saved;
+    set(IDs::hqDistortion, 1.0f);
+    auto state = plugin.getAPVTS().copyState();
+    for (const auto& id : { IDs::hqDistortion, IDs::splitSidechain, IDs::spectralHq })
+        state.removeChild(state.getChildWithProperty("id", id.getParamID()), nullptr);
+    juce::AudioProcessor::copyXmlToBinary(*state.createXml(), saved);
+    plugin.setStateInformation(saved.getData(), (int) saved.getSize());
+    assert(plugin.getAPVTS().getRawParameterValue("hq_distortion")->load() == 0.0f);
+    assert(plugin.getAPVTS().getRawParameterValue("split_sidechain")->load() == 0.0f);
+    assert(plugin.getAPVTS().getRawParameterValue("listen")->load() == 10.0f);
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testHighQualityHarmonicSplit()
+{
+    std::cout << "Testing the HQ harmonic split..." << std::endl;
+    // How far a mixture of steady tones and noise can be taken apart: the leftover error in dB
+    juce::Random random(3);
+    std::vector<float> tones, noise;
+    for (int i = 0; i < 48000 * 3; ++i)
+    {
+        float tone = 0.0f;
+        for (int h = 1; h <= 8; ++h)
+            tone += std::sin(juce::MathConstants<float>::twoPi * std::fmod(110.0f * (float) h * (float) i / 48000.0f, 1.0f)) * 0.2f / (float) h;
+        tones.push_back(tone);
+        noise.push_back((random.nextFloat() - 0.5f) * 0.3f);
+    }
+    const auto split = [&](bool hq, int source, int blockSize, float lookaheadMs)
+    {
+        TransientSplitEngine engine;
+        engine.prepare(48000.0, 512);
+        for (int s = 0; s < 8; ++s)
+            engine.setSlotRouting(s, 0);
+        engine.setSlotInputSource(0, source);
+        engine.setSlotRouting(0, 1);
+        engine.setSplitParameters(5.0f, 80.0f, 0.5f, -40.0f, static_cast<DetectionMode>(0), lookaheadMs);
+        engine.setSpectralHarmonicParameters(0.5f, 0.5f, 10.0f);
+        engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+        engine.setHighQualitySpectral(hq);
+        const auto late = (size_t) engine.getLatencySamples();
+        std::vector<float> out;
+        for (size_t pos = 0; pos < tones.size();)
+        {
+            const int n = juce::jmin(blockSize, (int) (tones.size() - pos));
+            juce::AudioBuffer<float> buffer(2, n);
+            for (int i = 0; i < n; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.setSample(ch, i, tones[pos + (size_t) i] + noise[pos + (size_t) i]);
+            engine.process(buffer);
+            out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + n);
+            pos += (size_t) n;
+        }
+        out.erase(out.begin(), out.begin() + (std::ptrdiff_t) late);
+        return out;
+    };
+    const auto error = [](const std::vector<float>& out, const std::vector<float>& wanted)
+    {
+        double wrong = 0.0, all = 0.0;
+        for (size_t i = 24000; i < out.size() - 8000; ++i)
+        {
+            wrong += juce::square(out[i] - wanted[i]);
+            all += juce::square(wanted[i]);
+        }
+        return 10.0 * std::log10(wrong / all);
+    };
+    const auto harmonic = split(true, 13, 512, 0.0f), rest = split(true, 14, 512, 0.0f);
+    const double normalTone = error(split(false, 13, 512, 0.0f), tones), hqTone = error(harmonic, tones), hqNoise = error(rest, noise);
+    std::cout << "  - tones: error " << normalTone << " dB, with HQ " << hqTone << " dB; noise with HQ " << hqNoise << " dB" << std::endl;
+    assert(hqTone < -12.0 && hqTone < normalTone - 8.0 && hqNoise < -7.0);
+
+    // Nothing gets lost, and every other split is as late as this one, whatever the lookahead and the block size
+    for (const float lookaheadMs : { 0.0f, 7.0f })
+    {
+        const auto a = split(true, 13, 100, lookaheadMs), b = split(true, 14, 512, lookaheadMs), input = split(true, 1, 512, lookaheadMs);
+        const auto attack = split(true, 2, 512, lookaheadMs), body = split(true, 3, 33, lookaheadMs);
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            assert(std::abs(a[i] - harmonic[i]) < 1.0e-5f || lookaheadMs > 0.0f);
+            assert(std::abs(a[i] + b[i] - input[i]) < 1.0e-5f);
+            assert(std::abs(attack[i] + body[i] - input[i]) < 1.0e-5f);
+            assert(std::abs(input[i] - tones[i] - noise[i]) < 1.0e-5f);
+        }
+    }
+
+    // The plugin tells the host, also when it is switched while running
+    const juce::ScopedJuceInitialiser_GUI init;
+    TransientSplitProcessor plugin;
+    plugin.setRateAndBufferSizeDetails(48000.0, 256);
+    plugin.prepareToPlay(48000.0, 256);
+    const int before = plugin.getLatencySamples();
+    plugin.getAPVTS().getParameter("spectral_hq")->setValueNotifyingHost(1.0f);
+    plugin.prepareToPlay(48000.0, 256);
+    assert(plugin.getLatencySamples() == before + 3584);
+    std::cout << "PASSED!" << std::endl;
+}
+
 int main()
 {
     std::cout << "============================================" << std::endl;
@@ -809,6 +1270,18 @@ int main()
         testModulationEngineAndXYPad();
         testAllEffectTypesStability();
         testFactoryPresetsIntegrity();
+        testStreamControlsAndLookahead();
+        testOutputModesListenAndCompare();
+        testXYMotionLoop();
+        testOldProjectsKeepTheirRouting();
+        testHighQualityDistortion();
+        testSidechainSplitting();
+        testHighQualityHarmonicSplit();
+        if (testABCompare<TransientSplitProcessor>("Record") != 0) // a project never opens in the middle of a recording
+            throw std::runtime_error("A/B compare");
+        std::cout << "[PASS] Compare A and B" << std::endl;
+        testPresetBox([](bool ok, const char* what) { if (! ok) throw std::runtime_error(what); });
+        std::cout << "[PASS] Preset search and favourites" << std::endl;
 
         std::cout << "============================================" << std::endl;
         std::cout << "  ALL OMNISPLIT TESTS PASSED!               " << std::endl;

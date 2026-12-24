@@ -14,11 +14,13 @@
    - 4.3 [Series vs. Parallel Routing](#43-series-vs-parallel-routing)
    - 4.4 [Solo, Bypass & Clean Release Logic](#44-solo-bypass--clean-release-logic)
    - 4.5 [DAW Transport & Sync Status](#45-daw-transport--sync-status)
+   - 4.6 [Host Automation](#46-host-automation)
+   - 4.7 [Drag Out as MIDI](#47-drag-out-as-midi)
 5. [Scale Progression Sequencer](#5-scale-progression-sequencer)
    - 5.1 [Timeline & Block Editor](#51-timeline--block-editor)
    - 5.2 [DAW Song Synchronization](#52-daw-song-synchronization)
    - 5.3 [Progression Presets & File Management](#53-progression-presets--file-management)
-6. [The 16 Processing Modules (Complete Reference)](#6-the-16-processing-modules-complete-reference)
+6. [The 19 Processing Modules (Complete Reference)](#6-the-19-processing-modules-complete-reference)
    - 6.1 [Arpeggiator](#61-arpeggiator)
    - 6.2 [Chord Generator](#62-chord-generator)
    - 6.3 [Euclidean Rhythm Generator](#63-euclidean-rhythm-generator)
@@ -35,6 +37,9 @@
    - 6.14 [Mutator](#614-mutator)
    - 6.15 [Filter (Key & Velocity Splitter)](#615-filter-key--velocity-splitter)
    - 6.16 [Mapper / Remapper](#616-mapper--remapper)
+   - 6.17 [Chord Follower](#617-chord-follower)
+   - 6.18 [Voice Leading](#618-voice-leading)
+   - 6.19 [Channel Spread](#619-channel-spread)
 7. [Virtual Performance Keyboard](#7-virtual-performance-keyboard)
 8. [Preset Management & State Persistence](#8-preset-management--state-persistence)
 9. [MIDI Learn & Hardware Mapping](#9-midi-learn--hardware-mapping)
@@ -50,7 +55,7 @@
 Whether transforming single-finger notes into intricate neoclassical arpeggios, introducing subtle human micro-timing and loose grooves to rigid MIDI sequences, or driving harmonic song structures using the integrated Scale Progression Sequencer, MidiFlux provides a flexible rack environment where modules can be re-ordered, combined, and routed in series or parallel.
 
 ### Key Capabilities:
-- **16 Modular Processing Blocks**: Covering algorithmic arpeggiation, polyphonic voicing, euclidean polyrhythms, generative micro-mutation, swing/time quantization, and MIDI CC automation.
+- **19 Modular Processing Blocks**: Covering algorithmic arpeggiation, polyphonic voicing, euclidean polyrhythms, generative micro-mutation, swing/time quantization, and MIDI CC automation.
 - **Scale Progression Sequencer**: Automate musical scale and root changes throughout your DAW project timeline in synchronized blocks (from $1/4$ bar up to $16$ bars).
 - **Flexible Signal Architecture**: Choose between traditional **Series** daisy-chaining and **Parallel** routing per module for complex split-stream layering.
 - **Zero-Allocation Audio Engine**: Pre-allocated scratch buffers, lock-free visual telemetry, and non-blocking thread isolation ensure rock-solid stability and zero audio dropouts.
@@ -113,6 +118,8 @@ The top header provides immediate access to essential session-wide settings:
 - **Master Bypass**: Toggles plugin bypass. When bypassed, incoming MIDI is passed through directly to output untouched.
 - **Global Root & Scale Dropdowns**: Sets the default musical key (e.g., *D Dorian*, *F# Minor*, *C Lydian*) used by all harmonic modules when the Scale Progression Sequencer is off.
 - **Scale Sequencer Toggle**: Expands the Scale Progression Sequencer strip directly below the header.
+- **Lock**: Freezes the random choices of every module. Each bar of the song then sounds the same every time you play it, also when the host loops or you start in the middle, so a take you like comes back. It is saved with the project. Turn it off and on again for another variation. It needs the host to be playing.
+- **MPE**: For controllers that bend, press and slide every key on its own (channel 1 for everything, channels 2 to 16 for single notes). Every note then leaves on a channel of its own, with the expression of the key it came from: all notes of a chord bend together, arpeggios play each key with its own pressure, and echoes keep the bend they had when the key was let go. Set the synth that follows to MPE (lower zone, 15 channels) with the same bend range as the controller. The LFO's controllers reach all notes. It is saved with the project, not in presets.
 - **Panic Button (!)**: Instantly issues `All Notes Off` (CC 123) and `All Sound Off` (CC 120) across all 16 MIDI channels, immediately silencing any hung notes.
 - **Dice Randomizer (🎲)**: Generates an entirely fresh, musically coherent rack configuration. Clears existing modules and spawns between 1 and 6 distinct modules with randomized parameters and creative routings.
 
@@ -135,10 +142,22 @@ Each module can be independently switched between two routing topologies:
 A major problem in modular MIDI processors is "stuck notes" occurring when a module is bypassed while notes are actively playing. MidiFlux solves this with **Intelligent Bypass Flushing**:
 - When any block is bypassed (or de-soloed), MidiFlux automatically interrogates the block's internal active note registry and dispatches matching `Note Off` messages immediately into the stream.
 - Deactivating an Arpeggiator, Chord Generator, or Delay module will never leave a synth sounding indefinitely.
+- **Solo**: right-click a module's power button and choose **Solo This Module**. The button turns amber and shows `SOL`; modules that aren't soloed are skipped. Solo is saved with your project.
 
 ### 4.5 DAW Transport & Sync Status
 Modules that rely on rhythmic timing (such as Euclidean rhythms or Beat-synced LFOs) display an ambient notice when the DAW transport is halted:
 - An unobtrusive message `Requires DAW Playhead` is shown when host playback is stopped, indicating that starting playback will engage full beat synchronization.
+
+### 4.6 Host Automation
+Your DAW can automate the rack:
+- **Global**: Bypass, Root Key, Scale and Scale Sequence on/off.
+- **Modules**: the first 12 modules each get an automation slot with On, Solo, Routing and all of the module's own controls. The names in your DAW follow the module, for example `Slot 2 Arpeggiator: Rate`.
+- **Which slot is it?** Right-click a control: the menu shows its name in the DAW's automation list.
+- **Moving modules** keeps their slot, so automation moves with them. Removing a module frees its slot, and the next module you add takes the first free one.
+
+### 4.7 Drag Out as MIDI
+
+MidiFlux always remembers what it has just played. Drag the **DRAG MIDI** tile (bottom right) into your DAW to drop the last bars as a MIDI clip, lined up with the bars of your song. Click the tile to choose 1, 2, 4, 8 or 16 bars, or to save a `.mid` file.
 
 ---
 
@@ -171,7 +190,7 @@ Progressions can be saved and recalled independently of overall plugin presets:
 
 ---
 
-## 6. The 16 Processing Modules (Complete Reference)
+## 6. The 19 Processing Modules (Complete Reference)
 
 ---
 
@@ -377,6 +396,39 @@ Remaps specific input pitches to new target notes, ideal for custom drum rack co
 
 ---
 
+### 6.17 Chord Follower
+Recognises the chord you hold and moves all other notes onto it, so any melody or sequence fits the harmony you play. The name of the chord is shown on the module.
+- **Category**: Harmonic
+- **Parameters**:
+  - `Chords From`: **Below Split** takes every note under `Split Note` as part of the chord; **Channel** takes the notes on `Channel`, for a chord track of its own.
+  - `Split Note`: MIDI note number of the split ($60$ = middle C).
+  - `Channel`: Channel of the chord track.
+  - `Move Notes To`: **Chord Notes**, or **Chord Scale**: the global scale if the chord belongs to it, otherwise a scale on the chord's root.
+  - `Play Chord`: Whether the chord itself is heard.
+  - `Keep Last`: Keeps following the last chord after you let go of it.
+
+---
+
+### 6.18 Voice Leading
+Moves each chord to the inversion closest to the chord before, so that single-shape chords flow the way a pianist would play them. Put it after the Chord Generator.
+- **Category**: Harmonic
+- **Parameters**:
+  - `Lowest` / `Highest`: The range the chords stay in, as MIDI note numbers.
+  - `Leave Below`: Notes under this one, such as a bass line, stay as played.
+  - `Start Over`: After a pause this long, the next chord is played as it comes in.
+
+---
+
+### 6.19 Channel Spread
+Sends notes to several MIDI channels, so that one part plays several instruments.
+- **Category**: Utility
+- **Parameters**:
+  - `Mode`: **Take Turns** (skips channels that are still playing), **Low to High**, **Random** or **Soft to Loud**.
+  - `First Channel` / `Channels`: Which channels are used.
+  - `Controllers`: **To All** copies pedals, wheels and pitch bend to every channel.
+
+---
+
 ## 7. Virtual Performance Keyboard
 
 MidiFlux features a full-width interactive virtual keyboard along the bottom of the interface:
@@ -398,11 +450,19 @@ MidiFlux features a full-width interactive virtual keyboard along the bottom of 
 4. **Hidable Drawer**:
    - Click the **Keyboard Toggle** button in the footer to collapse the keyboard when working in compact screen spaces.
 
+### MIDI Monitor
+The strip above the keyboard lights up with the notes coming in (blue) and going out (pink). Click it for a piano roll of the last 8 seconds, and again to go back.
+
+<p align="center">
+  <img src="docs/images/midiflux_piano_roll.png" alt="Harmonic modules and the piano roll" width="90%">
+</p>
+
 ---
 
 ## 8. Preset Management & State Persistence
 
 MidiFlux includes a full preset manager that persists every aspect of your session:
+- **Search and Favourites**: Click the preset name to open the list. Type to search in the names; click a star to mark a favourite, and **Favourites** to see only those. A click or the up and down keys load a preset while the list stays open, so you can try one after the other. Return, a double-click, Escape or a click outside close it.
 - **Factory Presets**: Includes crafted production setups (*Cinematic Arp Cascades*, *Lo-Fi Soul Chords*, *Trap Hi-Hat Rolls*, *Evolving Ambient Drone*, *Tight Funk Quantize*).
 - **Editable Presets**: Modify any factory preset or create custom presets. Saving updates the `.mfpreset` XML file directly.
 - **Save / Save As / Delete**: Manage your preset library directly inside the plugin UI.

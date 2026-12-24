@@ -2,7 +2,7 @@
 
 #include "../Common/MidiBlock.h"
 #include <vector>
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -48,7 +48,7 @@ private:
         int samplesRemaining;
     };
     std::vector<DelayedEvent> delayedQueue;
-    std::unordered_map<int, int> noteDelayMap;
+    HeldNoteMap<int> noteDelayMap;
 
     double getGridDivisionInBeats(int index) const;
 };

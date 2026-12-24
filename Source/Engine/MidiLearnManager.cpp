@@ -1,96 +1,140 @@
 #include "MidiLearnManager.h"
 #include "MidiChainProcessor.h"
+#include "../Common/UserDataFolder.h"
 #include <algorithm>
+#include <cmath>
 
 namespace MidiFlux
 {
 
-MidiLearnManager::MidiLearnManager()
+MidiLearnManager::MidiLearnManager() = default;
+
+MidiLearnManager::Target MidiLearnManager::parseTarget(const juce::String& paramID)
 {
+    if (paramID == "global:rootKey")        return { Target::RootKey };
+    if (paramID == "global:scaleType")      return { Target::ScaleType };
+    if (paramID == "global:scaleSeqEnable") return { Target::ScaleSeqEnable };
+
+    const auto parts = juce::StringArray::fromTokens(paramID, ":", "");
+    if (parts.size() < 3 || parts[0] != "block")
+        return {};
+
+    const int block = parts[1].getIntValue();
+    if (parts[2] == "power")                       return { Target::Power, block };
+    if (parts[2] == "routing")                     return { Target::Routing, block };
+    if (parts[2] == "param" && parts.size() == 4)  return { Target::Param, block, parts[3].getIntValue() };
+    return {};
+}
+
+juce::String MidiLearnManager::formatTarget(const Target& target)
+{
+    const auto block = "block:" + juce::String(target.block);
+    switch (target.kind)
+    {
+        case Target::Power:          return block + ":power";
+        case Target::Routing:        return block + ":routing";
+        case Target::Param:          return block + ":param:" + juce::String(target.param);
+        case Target::RootKey:        return "global:rootKey";
+        case Target::ScaleType:      return "global:scaleType";
+        case Target::ScaleSeqEnable: return "global:scaleSeqEnable";
+        case Target::None:           break;
+    }
+    return {};
+}
+
+template <typename Predicate>
+void MidiLearnManager::removeEntries(Predicate&& shouldRemove)
+{
+    const auto end = std::remove_if(entries.begin(), entries.begin() + numEntries, shouldRemove);
+    numEntries = static_cast<int>(end - entries.begin());
+}
+
+void MidiLearnManager::addEntry(const Entry& entry) noexcept
+{
+    if (numEntries < MAX_MAPPINGS)
+        entries[static_cast<size_t>(numEntries++)] = entry;
 }
 
 void MidiLearnManager::startLearning(const juce::String& paramID)
 {
+    const auto target = parseTarget(paramID);
     const juce::SpinLock::ScopedLockType sl(lock);
-    learningTargetParam = paramID;
+    learningTarget = target;
     learningActive.store(true, std::memory_order_release);
-    notifyChanged();
 }
 
 void MidiLearnManager::cancelLearning()
 {
     const juce::SpinLock::ScopedLockType sl(lock);
-    learningTargetParam.clear();
+    learningTarget = {};
     learningActive.store(false, std::memory_order_release);
-    notifyChanged();
 }
 
 bool MidiLearnManager::isLearningParam(const juce::String& paramID) const
 {
     if (!learningActive.load(std::memory_order_acquire))
         return false;
-
-    const juce::SpinLock::ScopedLockType sl(lock);
-    return learningTargetParam == paramID;
+    return getLearningParamID() == paramID;
 }
 
 juce::String MidiLearnManager::getLearningParamID() const
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    return learningTargetParam;
+    Target target;
+    {
+        const juce::SpinLock::ScopedLockType sl(lock);
+        target = learningTarget;
+    }
+    return formatTarget(target);
 }
 
 void MidiLearnManager::setMapping(const juce::String& paramID, int cc, int channel)
 {
+    const auto target = parseTarget(paramID);
+    if (target.kind == Target::None)
+        return;
+
+    cc = juce::jlimit(0, 127, cc);
+    channel = juce::jlimit(0, 16, channel);
+
     const juce::SpinLock::ScopedLockType sl(lock);
-
-    mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-        [&](const MidiMapping& m) {
-            return m.paramID == paramID || (m.cc == cc && (m.channel == channel || m.channel == 0 || channel == 0));
-        }), mappings.end());
-
-    MidiMapping newMap;
-    newMap.paramID = paramID;
-    newMap.cc = juce::jlimit(0, 127, cc);
-    newMap.channel = juce::jlimit(0, 16, channel);
-    mappings.push_back(newMap);
-
-    notifyChanged();
+    // A controller drives one parameter, and a parameter follows one controller
+    removeEntries([&](const Entry& m) {
+        return m.target == target || (m.cc == cc && (m.channel == channel || m.channel == 0 || channel == 0));
+    });
+    addEntry({ target, channel, cc });
 }
 
 void MidiLearnManager::removeMappingForParam(const juce::String& paramID)
 {
+    const auto target = parseTarget(paramID);
     const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-        [&](const MidiMapping& m) { return m.paramID == paramID; }), mappings.end());
-    notifyChanged();
+    removeEntries([&](const Entry& m) { return m.target == target; });
 }
 
 void MidiLearnManager::removeMappingForCC(int cc, int channel)
 {
     const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-        [&](const MidiMapping& m) {
-            return m.cc == cc && (m.channel == channel || channel == 0 || m.channel == 0);
-        }), mappings.end());
-    notifyChanged();
+    removeEntries([&](const Entry& m) {
+        return m.cc == cc && (m.channel == channel || channel == 0 || m.channel == 0);
+    });
 }
 
 void MidiLearnManager::clearAllMappings()
 {
     const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.clear();
+    numEntries = 0;
+    learningTarget = {};
     learningActive.store(false, std::memory_order_release);
-    learningTargetParam.clear();
-    notifyChanged();
 }
 
 bool MidiLearnManager::getMappingForParam(const juce::String& paramID, int& outCC, int& outChannel) const
 {
+    const auto target = parseTarget(paramID);
     const juce::SpinLock::ScopedLockType sl(lock);
-    for (const auto& m : mappings)
+    for (int i = 0; i < numEntries; ++i)
     {
-        if (m.paramID == paramID)
+        const auto& m = entries[static_cast<size_t>(i)];
+        if (m.target == target)
         {
             outCC = m.cc;
             outChannel = m.channel;
@@ -102,8 +146,21 @@ bool MidiLearnManager::getMappingForParam(const juce::String& paramID, int& outC
 
 std::vector<MidiMapping> MidiLearnManager::getAllMappings() const
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
-    return mappings;
+    std::array<Entry, MAX_MAPPINGS> copy;
+    int count = 0;
+    {
+        const juce::SpinLock::ScopedLockType sl(lock);
+        copy = entries;
+        count = numEntries;
+    }
+
+    std::vector<MidiMapping> result;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& m = copy[static_cast<size_t>(i)];
+        result.push_back({ formatTarget(m.target), m.channel, m.cc });
+    }
+    return result;
 }
 
 void MidiLearnManager::remapBlockMoved(int fromIndex, int toIndex)
@@ -112,114 +169,81 @@ void MidiLearnManager::remapBlockMoved(int fromIndex, int toIndex)
         return;
 
     const juce::SpinLock::ScopedLockType sl(lock);
-    for (auto& m : mappings)
+    for (int i = 0; i < numEntries; ++i)
     {
-        if (m.paramID.startsWith("block:"))
-        {
-            auto rest = m.paramID.fromFirstOccurrenceOf("block:", false, false);
-            int blockIdx = rest.upToFirstOccurrenceOf(":", false, false).getIntValue();
-            auto suffix = rest.fromFirstOccurrenceOf(":", true, false);
+        auto& target = entries[static_cast<size_t>(i)].target;
+        if (!target.isInBlock())
+            continue;
 
-            if (blockIdx == fromIndex)
-            {
-                m.paramID = "block:" + juce::String(toIndex) + suffix;
-            }
-            else if (fromIndex < toIndex && blockIdx > fromIndex && blockIdx <= toIndex)
-            {
-                m.paramID = "block:" + juce::String(blockIdx - 1) + suffix;
-            }
-            else if (fromIndex > toIndex && blockIdx >= toIndex && blockIdx < fromIndex)
-            {
-                m.paramID = "block:" + juce::String(blockIdx + 1) + suffix;
-            }
-        }
+        if (target.block == fromIndex)
+            target.block = toIndex;
+        else if (fromIndex < toIndex && target.block > fromIndex && target.block <= toIndex)
+            --target.block;
+        else if (fromIndex > toIndex && target.block >= toIndex && target.block < fromIndex)
+            ++target.block;
     }
-    notifyChanged();
+}
+
+void MidiLearnManager::remapBlockInserted(int index)
+{
+    const juce::SpinLock::ScopedLockType sl(lock);
+    for (int i = 0; i < numEntries; ++i)
+    {
+        auto& target = entries[static_cast<size_t>(i)].target;
+        if (target.isInBlock() && target.block >= index)
+            ++target.block;
+    }
 }
 
 void MidiLearnManager::remapBlockRemoved(int index)
 {
     const juce::SpinLock::ScopedLockType sl(lock);
-    std::vector<MidiMapping> updated;
-    for (const auto& m : mappings)
+    removeEntries([index](const Entry& m) { return m.target.isInBlock() && m.target.block == index; });
+    for (int i = 0; i < numEntries; ++i)
     {
-        if (m.paramID.startsWith("block:"))
-        {
-            auto rest = m.paramID.fromFirstOccurrenceOf("block:", false, false);
-            int blockIdx = rest.upToFirstOccurrenceOf(":", false, false).getIntValue();
-            auto suffix = rest.fromFirstOccurrenceOf(":", true, false);
-
-            if (blockIdx == index)
-            {
-                // Discard removed block mapping
-                continue;
-            }
-            else if (blockIdx > index)
-            {
-                MidiMapping mCopy = m;
-                mCopy.paramID = "block:" + juce::String(blockIdx - 1) + suffix;
-                updated.push_back(mCopy);
-            }
-            else
-            {
-                updated.push_back(m);
-            }
-        }
-        else
-        {
-            updated.push_back(m);
-        }
+        auto& target = entries[static_cast<size_t>(i)].target;
+        if (target.isInBlock() && target.block > index)
+            --target.block;
     }
-    mappings = std::move(updated);
-    notifyChanged();
 }
 
-static void applyParameterChange(const juce::String& paramID, int ccVal, MidiChainProcessor& chain)
+void MidiLearnManager::applyParameterChange(const Target& target, int ccVal, MidiChainProcessor& chain)
 {
-    float normVal = ccVal / 127.0f;
+    const float normVal = static_cast<float>(ccVal) / 127.0f;
 
-    if (paramID.startsWith("block:"))
+    if (target.isInBlock())
     {
-        auto rest = paramID.fromFirstOccurrenceOf("block:", false, false);
-        int blockIdx = rest.upToFirstOccurrenceOf(":", false, false).getIntValue();
-        auto sub = rest.fromFirstOccurrenceOf(":", false, false);
-
-        auto* block = chain.getBlock(blockIdx);
+        auto* block = chain.getBlock(target.block);
         if (!block)
             return;
 
-        if (sub == "power")
+        if (target.kind == Target::Power)
         {
             block->setBypassed(ccVal < 64);
         }
-        else if (sub == "routing")
+        else if (target.kind == Target::Routing)
         {
             block->setRoutingMode(ccVal >= 64 ? RoutingMode::Parallel : RoutingMode::Series);
         }
-        else if (sub.startsWith("param:"))
+        else if (target.param >= 0 && target.param < block->getNumParameters())
         {
-            int pIdx = sub.fromFirstOccurrenceOf("param:", false, false).getIntValue();
-            if (pIdx >= 0 && pIdx < block->getNumParameters())
-            {
-                const auto& def = block->getParameterDef(pIdx);
-                float val = def.minValue + normVal * (def.maxValue - def.minValue);
-                if (def.step > 0.0f)
-                    val = def.minValue + std::round((val - def.minValue) / def.step) * def.step;
-                block->setParameterValue(pIdx, val);
-            }
+            const auto& def = block->getParameterDef(target.param);
+            float val = def.minValue + normVal * (def.maxValue - def.minValue);
+            if (def.step > 0.0f)
+                val = def.minValue + std::round((val - def.minValue) / def.step) * def.step;
+            block->setParameterValue(target.param, val);
         }
     }
-    else if (paramID == "global:rootKey")
+    else if (target.kind == Target::RootKey)
     {
-        int key = juce::jlimit(0, 11, static_cast<int>(normVal * 12.0f));
-        chain.setGlobalRootKey(key);
+        chain.setGlobalRootKey(juce::jlimit(0, 11, static_cast<int>(normVal * 12.0f)));
     }
-    else if (paramID == "global:scaleType")
+    else if (target.kind == Target::ScaleType)
     {
-        int scale = juce::jlimit(0, static_cast<int>(NumScales) - 1, static_cast<int>(normVal * static_cast<float>(NumScales)));
-        chain.setGlobalScaleType(scale);
+        chain.setGlobalScaleType(juce::jlimit(0, static_cast<int>(NumScales) - 1,
+                                              static_cast<int>(normVal * static_cast<float>(NumScales))));
     }
-    else if (paramID == "global:scaleSeqEnable")
+    else if (target.kind == Target::ScaleSeqEnable)
     {
         chain.getScaleProgression().setEnabled(ccVal >= 64);
     }
@@ -227,74 +251,46 @@ static void applyParameterChange(const juce::String& paramID, int ccVal, MidiCha
 
 void MidiLearnManager::processMidiController(const juce::MidiMessage& msg, MidiChainProcessor& chain)
 {
-    if (!msg.isController())
+    // Controllers 120 and up are channel mode messages (all notes off, ...), never mapped
+    if (!msg.isController() || msg.getControllerNumber() >= 120)
         return;
 
-    int cc = msg.getControllerNumber();
-    int channel = msg.getChannel();
-    int ccVal = msg.getControllerValue();
+    const int cc = msg.getControllerNumber();
+    const int channel = msg.getChannel();
 
-    // Check if learning mode is active
-    if (learningActive.load(std::memory_order_acquire))
-    {
-        juce::String targetParam;
-        {
-            const juce::SpinLock::ScopedLockType sl(lock);
-            targetParam = learningTargetParam;
-            learningTargetParam.clear();
-            learningActive.store(false, std::memory_order_release);
-
-            if (targetParam.isNotEmpty())
-            {
-                // Remove old mappings for this param or CC
-                mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-                    [&](const MidiMapping& m) {
-                        return m.paramID == targetParam || (m.cc == cc && (m.channel == channel || m.channel == 0 || channel == 0));
-                    }), mappings.end());
-
-                MidiMapping newMap;
-                newMap.paramID = targetParam;
-                newMap.cc = cc;
-                newMap.channel = 0; // Omni by default for learned CC
-                mappings.push_back(newMap);
-            }
-        }
-
-        if (targetParam.isNotEmpty())
-        {
-            applyParameterChange(targetParam, ccVal, chain);
-            notifyChanged();
-        }
-        return;
-    }
-
-    // Normal controller processing
-    std::vector<juce::String> matchingParams;
+    std::array<Target, 16> matches;
+    size_t numMatches = 0;
     {
         const juce::SpinLock::ScopedLockType sl(lock);
-        for (const auto& m : mappings)
+
+        if (learningActive.load(std::memory_order_acquire))
         {
-            if (m.cc == cc && (m.channel == 0 || m.channel == channel))
+            const auto target = std::exchange(learningTarget, Target {});
+            learningActive.store(false, std::memory_order_release);
+            if (target.kind != Target::None)
             {
-                matchingParams.push_back(m.paramID);
+                // Learned controllers respond on any channel
+                removeEntries([&](const Entry& m) { return m.target == target || m.cc == cc; });
+                addEntry({ target, 0, cc });
             }
+        }
+
+        for (int i = 0; i < numEntries && numMatches < matches.size(); ++i)
+        {
+            const auto& m = entries[static_cast<size_t>(i)];
+            if (m.cc == cc && (m.channel == 0 || m.channel == channel))
+                matches[numMatches++] = m.target;
         }
     }
 
-    for (const auto& pid : matchingParams)
-    {
-        applyParameterChange(pid, ccVal, chain);
-    }
-
-    if (!matchingParams.empty())
-        notifyChanged();
+    for (size_t i = 0; i < numMatches; ++i)
+        applyParameterChange(matches[i], msg.getControllerValue(), chain);
 }
 
 juce::ValueTree MidiLearnManager::getState() const
 {
-    const juce::SpinLock::ScopedLockType sl(lock);
     juce::ValueTree tree("MidiMappings");
-    for (const auto& m : mappings)
+    for (const auto& m : getAllMappings())
     {
         juce::ValueTree child("Mapping");
         child.setProperty("paramID", m.paramID, nullptr);
@@ -307,44 +303,33 @@ juce::ValueTree MidiLearnManager::getState() const
 
 void MidiLearnManager::setState(const juce::ValueTree& vt)
 {
-    if (!vt.isValid())
+    const juce::Identifier type("MidiMappings");
+    const auto root = vt.hasType(type) ? vt : vt.getChildWithName(type);
+    if (!root.isValid())
         return;
 
-    juce::ValueTree root = vt;
-    if (root.getType() != juce::Identifier("MidiMappings"))
+    std::vector<Entry> loaded;
+    for (const auto& child : root)
     {
-        root = vt.getChildWithName("MidiMappings");
-        if (!root.isValid())
-            return;
+        if (!child.hasType("Mapping"))
+            continue;
+
+        const Entry entry { parseTarget(child.getProperty("paramID", "").toString()),
+                            juce::jlimit(0, 16, static_cast<int>(child.getProperty("channel", 0))),
+                            static_cast<int>(child.getProperty("cc", 0)) };
+        if (entry.target.kind != Target::None && entry.cc >= 0 && entry.cc <= 127)
+            loaded.push_back(entry);
     }
 
     const juce::SpinLock::ScopedLockType sl(lock);
-    mappings.clear();
-
-    for (int i = 0; i < root.getNumChildren(); ++i)
-    {
-        auto child = root.getChild(i);
-        if (child.getType() == juce::Identifier("Mapping"))
-        {
-            MidiMapping m;
-            m.paramID = child.getProperty("paramID", "").toString();
-            m.cc = static_cast<int>(child.getProperty("cc", 0));
-            m.channel = static_cast<int>(child.getProperty("channel", 0));
-
-            if (m.paramID.isNotEmpty() && m.cc >= 0 && m.cc <= 127)
-                mappings.push_back(m);
-        }
-    }
-
-    notifyChanged();
+    numEntries = 0;
+    for (const auto& entry : loaded)
+        addEntry(entry);
 }
 
 juce::File MidiLearnManager::getDefaultMappingsFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("mtyas")
-        .getChildFile("MidiFlux")
-        .getChildFile("midi_mappings.xml");
+    return userDataFolder().getChildFile("midi_mappings.xml");
 }
 
 void MidiLearnManager::saveDefaultMapToFile()
@@ -370,20 +355,6 @@ void MidiLearnManager::loadDefaultMapFromFile()
         auto vt = juce::ValueTree::fromXml(*xml);
         if (vt.isValid())
             setState(vt);
-    }
-}
-
-void MidiLearnManager::notifyChanged()
-{
-    if (onMappingsChanged)
-    {
-        if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
-        {
-            juce::MessageManager::callAsync([this]() {
-                if (onMappingsChanged)
-                    onMappingsChanged();
-            });
-        }
     }
 }
 

@@ -1,9 +1,12 @@
 #pragma once
 
+#include <array>
+#include <bitset>
 #include "../Common/MidiBlock.h"
 #include "../Common/MidiBlockFactory.h"
 #include "../Common/ScaleProgression.h"
 #include "MidiLearnManager.h"
+#include "MpeOutput.h"
 #include <juce_core/juce_core.h>
 #include <vector>
 #include <memory>
@@ -21,6 +24,31 @@ struct MidiActivityEvent
     bool isOutput;
 };
 
+class MidiChainProcessor;
+
+/** Connects the rack to the host's automation. See HostParameters */
+class ChainAutomation
+{
+public:
+    static constexpr int NumSlots = 12;
+
+    // Controls of a slot: three switches, then the module's own parameters
+    enum Control { OnSwitch, SoloSwitch, ParallelSwitch, FirstModuleControl };
+    static constexpr int MaxModuleControls = 12;
+    static constexpr int NumControls = FirstModuleControl + MaxModuleControls;
+
+    virtual ~ChainAutomation() = default;
+
+    // Called with the chain locked; the first two from the audio thread
+    virtual void applyHostChanges(MidiChainProcessor& chain) noexcept = 0;
+    virtual void findOtherChanges(MidiChainProcessor& chain) noexcept = 0;
+    virtual void rackChanged(MidiChainProcessor& chain) = 0;
+
+    // Called from the window
+    virtual void setGestureActive(int slot, int control, bool isActive) = 0;
+    virtual juce::String getParameterName(int slot, int control) const = 0;
+};
+
 class MidiChainProcessor
 {
 public:
@@ -30,6 +58,9 @@ public:
     void prepare(double sampleRate, int maxSamplesPerBlock);
     void reset();
     void panic(juce::MidiBuffer& outBuffer);
+
+    /** Ends every sounding note at the start of the next block */
+    void releaseHeldNotes() noexcept { heldNotesReleaseRequested.store(true); }
 
     // Audio thread processing
     void processMidi(juce::MidiBuffer& midiBuffer, BlockContext ctx);
@@ -58,6 +89,16 @@ public:
     bool isMasterBypassed() const { return masterBypassed.load(std::memory_order_relaxed); }
     void setMasterBypassed(bool b) { masterBypassed.store(b, std::memory_order_relaxed); }
 
+    /** While locked, random choices depend on the bar of the song, so every playback is the same.
+        Each lock starts a new variation */
+    bool isRandomLocked() const { return randomSeed.load(std::memory_order_relaxed) != 0; }
+    void setRandomLocked(bool shouldBeLocked);
+    /** For MPE controllers: every note goes out on a channel of its own, with the expression of its key */
+    bool isMpe() const { return mpe.load(std::memory_order_relaxed); }
+    void setMpe(bool shouldBeOn) { mpe.store(shouldBeOn, std::memory_order_relaxed); }
+
+    int getRandomSeed() const { return randomSeed.load(std::memory_order_relaxed); }
+
     // Scale Progression Sequencer
     ScaleProgression& getScaleProgression() { return scaleProgression; }
     const ScaleProgression& getScaleProgression() const { return scaleProgression; }
@@ -66,6 +107,14 @@ public:
     // MIDI Learn Manager
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
     const MidiLearnManager& getMidiLearnManager() const { return midiLearnManager; }
+
+    // Host automation
+    void setAutomation(ChainAutomation* newAutomation);
+    ChainAutomation* getAutomation() const noexcept { return automation; }
+    /** Moves changes between host and rack while no audio is running */
+    void serviceAutomation();
+    /** Only valid while the chain is locked */
+    MidiBlock* findBlockInSlot(int slot) const noexcept;
 
     // Serialization to ValueTree
     juce::ValueTree getState() const;
@@ -78,10 +127,14 @@ public:
     std::function<void()> onChainModified;
 
 private:
-    std::recursive_mutex chainMutex;
+    mutable std::recursive_mutex chainMutex;
     std::vector<std::unique_ptr<MidiBlock>> blocks;
 
     MidiLearnManager midiLearnManager;
+    ChainAutomation* automation = nullptr;
+
+    /** Call with the chain locked after adding, removing, moving or replacing blocks */
+    void rackChanged();
 
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;
@@ -90,6 +143,10 @@ private:
     std::atomic<int> globalScaleType{ 0 };    // Major
     std::atomic<bool> masterBypassed{ false };
     std::atomic<bool> isDawPlayingFlag{ false };
+    std::atomic<int> randomSeed{ 0 };         // 0: not locked
+    juce::int64 lastSeededBar = std::numeric_limits<juce::int64>::min();
+    int lastSeed = 0;
+    void seedBlocksForBar(const BlockContext& ctx);
 
     ScaleProgression scaleProgression;
     ScaleProgression::PlaybackState lastPlaybackState;
@@ -104,6 +161,20 @@ private:
     juce::MidiBuffer mainInputBuffer;
     juce::MidiBuffer currentChainBuffer;
     juce::MidiBuffer nextBlockBuffer;
+    juce::MidiBuffer deferredInput;
+    juce::MidiBuffer outputBuffer;
+    juce::MidiBuffer mpeBuffer;
+
+    std::atomic<bool> mpe{ false };
+    MpeOutput mpeOutput;
+
+    // Notes this plugin has started and not yet ended, per channel
+    std::array<std::bitset<128>, 16> soundingNotes;
+    std::atomic<bool> heldNotesReleaseRequested{ false };
+    uint64_t lastRoutingSignature = 0;
+
+    uint64_t getRoutingSignature() const noexcept;
+    void finishOutput(juce::MidiBuffer& midiBuffer, const juce::MidiBuffer& output, bool releaseHeldNotes);
 
     void pushActivityEvent(int note, uint8_t vel, bool isNoteOn, bool isOutput);
 };

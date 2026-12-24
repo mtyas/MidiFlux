@@ -3,6 +3,7 @@
 #include <vector>
 #include <cmath>
 #include <algorithm>
+#include <utility>
 
 enum class ModFxType
 {
@@ -58,7 +59,14 @@ public:
                  ModFxType type, float rateHz, float depth, float feedback, float mix)
     {
         if (mix <= 0.001f)
+        {
+            idleSamples = std::min(idleSamples + numSamples, bufferSize);
             return;
+        }
+
+        // Off for longer than its buffer: start clean instead of replaying old sound
+        if (std::exchange(idleSamples, 0) >= bufferSize)
+            reset();
 
         rateHz = std::clamp(rateHz, 0.05f, 15.0f);
         depth = std::clamp(depth, 0.0f, 1.0f);
@@ -199,6 +207,7 @@ private:
     std::vector<float> delayBufferL;
     std::vector<float> delayBufferR;
     int writeIndex = 0;
+    int idleSamples = 0;
 
     float lfoPhase = 0.0f;
     float lfoPhase2 = 0.0f;

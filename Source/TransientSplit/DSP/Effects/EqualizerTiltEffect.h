@@ -15,6 +15,7 @@ public:
 
     void prepare(double sampleRate, int maxBlockSize) override
     {
+        dryCopy.setSize(2, maxBlockSize);
         currentSampleRate = std::max(1000.0, sampleRate);
         juce::dsp::ProcessSpec spec { currentSampleRate, static_cast<juce::uint32>(maxBlockSize), 2 };
 
@@ -64,8 +65,9 @@ public:
 
         float* channels[2] = { bufferL, bufferR ? bufferR : bufferL };
         juce::AudioBuffer<float> temp(channels, bufferR ? 2 : 1, numSamples);
-        juce::AudioBuffer<float> dryCopy;
-        dryCopy.makeCopyOf(temp);
+        dryCopy.setSize(temp.getNumChannels(), numSamples, false, false, true);
+        for (int ch = 0; ch < temp.getNumChannels(); ++ch)
+            dryCopy.copyFrom(ch, 0, temp, ch, 0, numSamples);
 
         juce::dsp::AudioBlock<float> block(temp);
         juce::dsp::ProcessContextReplacing<float> context(block);
@@ -95,19 +97,19 @@ private:
         const float lowSlopeDb = -tiltSlope;
         const float highSlopeDb = tiltSlope;
 
-        *tiltLowFilter.state = *juce::dsp::IIR::Coefficients<float>::makeLowShelf(
+        *tiltLowFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeLowShelf(
             sr, pivotFreq * 0.7f, 0.5f, std::pow(10.0f, lowSlopeDb * 0.05f));
 
-        *tiltHighFilter.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf(
+        *tiltHighFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeHighShelf(
             sr, pivotFreq * 1.3f, 0.5f, std::pow(10.0f, highSlopeDb * 0.05f));
 
-        *airFilter.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf(
+        *airFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeHighShelf(
             sr, 12000.0f, 0.707f, std::pow(10.0f, airGainDb * 0.05f));
 
-        *subFilter.state = *juce::dsp::IIR::Coefficients<float>::makeLowShelf(
+        *subFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeLowShelf(
             sr, 60.0f, 0.707f, std::pow(10.0f, subGainDb * 0.05f));
 
-        *midFilter.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(
+        *midFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(
             sr, 1500.0f, 1.0f, std::pow(10.0f, midGainDb * 0.05f));
     }
 
@@ -117,6 +119,8 @@ private:
     float subGainDb = 0.0f;
     float midGainDb = 0.0f;
     float wetMix = 1.0f;
+
+    juce::AudioBuffer<float> dryCopy;
 
     using FilterType = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
     FilterType tiltLowFilter;

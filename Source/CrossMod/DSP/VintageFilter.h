@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <vector>
 #include "../Parameters/ParameterIDs.h"
 
 class VintageFilter
@@ -33,6 +34,8 @@ public:
     void setSampleRate(double newSampleRate)
     {
         sampleRate = std::max(1.0, newSampleRate);
+        coefficientsValid = false;
+        combBuffer.assign((size_t) (sampleRate / lowestComb) + 4, 0.0f);
         reset();
     }
 
@@ -42,6 +45,21 @@ public:
         s2 = 0.0f;
         s3 = 0.0f;
         s4 = 0.0f;
+        combWrite = 0;
+        combDamping = 0.0f;
+        std::fill(combBuffer.begin(), combBuffer.end(), 0.0f);
+        for (auto& formant : formants)
+            formant.s1 = formant.s2 = 0.0f;
+    }
+
+    void setModel(FilterModel newModel)
+    {
+        if (newModel != model)
+        {
+            model = newModel;
+            coefficientsValid = false;
+            reset();
+        }
     }
 
     void excite() noexcept
@@ -53,8 +71,14 @@ public:
     void setParameters(float cutoffHz, float resonance, FilterType type, float drive)
     {
         float maxCutoff = std::min(18500.0f, (float)(sampleRate * 0.42));
-        currentCutoff = std::clamp(cutoffHz, 15.0f, maxCutoff);
-        currentResonance = std::clamp(resonance, 0.0f, 0.995f);
+        const float newCutoff = std::clamp(cutoffHz, 15.0f, maxCutoff);
+        const float newResonance = std::clamp(resonance, 0.0f, 0.995f);
+        if (newCutoff != currentCutoff || newResonance != currentResonance)
+        {
+            currentCutoff = newCutoff;
+            currentResonance = newResonance;
+            coefficientsValid = false;
+        }
         currentType = type;
         currentDrive = std::clamp(drive, 0.0f, 1.0f);
         if (currentResonance > 0.95f && std::abs(s1) < 1e-6f && std::abs(s2) < 1e-6f)
@@ -79,20 +103,17 @@ public:
         float driveGain = 1.0f + currentDrive * 2.5f;
         float drivenInput = fast_tanh(input * driveGain);
 
-        // 2x internal oversampling for perfect stability under audio-rate modulation:
-        // With 2x oversampling, effective sample rate is 2 * sampleRate
-        // wd is always <= 0.85!
-        float wd = 3.141592653589793f * currentCutoff / (float)(sampleRate * 2.0);
-        wd = std::clamp(wd, 0.0001f, 0.85f);
-        float g = fast_tan(wd);
+        if (!coefficientsValid)
+            updateCoefficients();
 
-        // Resonance parameter (q factor / damping factor)
-        // At resonance = 1.0, k -> 0.01 (clean self-oscillation with soft saturation)
-        float k = 2.0f * (1.0f - currentResonance);
-
-        float denom1 = 1.0f + g * (k + g);
-        float k2 = 1.41421356f;
-        float denom2 = 1.0f + g * (k2 + g);
+        switch (model)
+        {
+            case FilterModel::Ladder: return processLadder(drivenInput);
+            case FilterModel::Comb:   return processComb(drivenInput);
+            case FilterModel::Vowel:  return processVowel(drivenInput);
+            case FilterModel::Classic:
+            case FilterModel::Notch:  break;
+        }
 
         float stage1Output = 0.0f;
         float stage2Output = 0.0f;
@@ -120,8 +141,10 @@ public:
                 case FilterType::Highpass12: stage1Output = hp1; break;
                 case FilterType::Lowpass24:  stage1Output = lp1; break;
             }
+            if (model == FilterModel::Notch)
+                stage1Output = hp1 + lp1;
 
-            if (currentType == FilterType::Lowpass24)
+            else if (currentType == FilterType::Lowpass24)
             {
                 // Stage 2 (Second 2-pole stage for 24dB cascade)
                 float hp2 = (stage1Output - (k2 + g) * s3 - s4) / denom2;
@@ -139,11 +162,136 @@ public:
             }
         }
 
-        float finalOut = (currentType == FilterType::Lowpass24) ? stage2Output : stage1Output;
+        float finalOut = (currentType == FilterType::Lowpass24 && model == FilterModel::Classic) ? stage2Output : stage1Output;
         return std::isfinite(finalOut) ? finalOut : 0.0f;
     }
 
 private:
+    /** Four poles in a row with feedback around all of them */
+    float processLadder(float input) noexcept
+    {
+        const float G = g / (1.0f + g);
+        const float feedback = 4.2f * currentResonance;
+        const float scale = 1.0f / (1.0f + feedback * G * G * G * G);
+        // Part of the bass that feedback takes away is given back
+        const float x = input * (1.0f + 0.35f * feedback);
+        float out = 0.0f;
+        for (int step = 0; step < 2; ++step)
+        {
+            const float inv = 1.0f / (1.0f + g);
+            const float held = ((s1 * G + s2) * G + s3) * G * inv + s4 * inv;
+            const float u = fast_tanh((x - feedback * held) * scale);
+            const auto pole = [G](float in, float& state)
+            {
+                const float v = (in - state) * G;
+                const float y = v + state;
+                state = y + v;
+                return y;
+            };
+            const float y1 = pole(u, s1), y2 = pole(y1, s2), y3 = pole(y2, s3), y4 = pole(y3, s4);
+            switch (currentType)
+            {
+                case FilterType::Lowpass24:  out = y4; break;
+                case FilterType::Lowpass12:  out = y2; break;
+                case FilterType::Bandpass12: out = 2.0f * (y1 - y2); break;
+                case FilterType::Highpass12: out = u - 2.0f * y1 + y2; break;
+            }
+        }
+        return std::isfinite(out) ? out : 0.0f;
+    }
+
+    /** A tuned echo: CUTOFF is its pitch, RESONANCE how long it rings. The high-pass type inverts it,
+        which leaves only odd harmonics; the low-pass types damp it like a string. */
+    float processComb(float input) noexcept
+    {
+        const int size = (int) combBuffer.size();
+        if (size < 8) return input;
+        const float delay = std::clamp((float) sampleRate / std::max(currentCutoff, lowestComb), 1.0f, (float) (size - 3));
+        const int whole = (int) delay;
+        const float part = delay - (float) whole;
+        const auto at = [&](int back) { const int i = combWrite - back; return combBuffer[(size_t) (i < 0 ? i + size : i)]; };
+        float echo = at(whole) + (at(whole + 1) - at(whole)) * part;
+        const float damping = currentType == FilterType::Lowpass24 ? 0.45f : currentType == FilterType::Lowpass12 ? 0.75f : 1.0f;
+        combDamping += (echo - combDamping) * damping;
+        echo = currentType == FilterType::Highpass12 ? -combDamping : combDamping;
+        const float amount = 0.3f + 0.68f * currentResonance;
+        const float out = input + echo * amount;
+        combBuffer[(size_t) combWrite] = std::isfinite(out) ? fast_tanh(out * 0.5f) * 2.0f : 0.0f;
+        combWrite = (combWrite + 1) % size;
+        return std::isfinite(out) ? out * (1.0f - 0.45f * amount) : 0.0f;
+    }
+
+    /** Three resonances of the mouth. CUTOFF moves through U O A E I, RESONANCE makes them sharper */
+    float processVowel(float input) noexcept
+    {
+        float out = 0.0f;
+        for (auto& f : formants)
+        {
+            const float hp = (input - (f.k + f.g) * f.s1 - f.s2) * f.scale;
+            const float bp = f.g * hp + f.s1;
+            const float lp = f.g * bp + f.s2;
+            f.s1 = f.g * hp + bp;
+            f.s2 = f.g * bp + lp;
+            out += bp * f.k * f.level;
+        }
+        return std::isfinite(out) ? 1.6f * out : 0.0f;
+    }
+
+    void updateVowel() noexcept
+    {
+        static constexpr float tones[5][3] = { { 325, 700, 2530 }, { 450, 800, 2830 }, { 800, 1150, 2900 }, { 400, 1700, 2600 }, { 290, 2100, 3000 } };
+        static constexpr float levels[5][3] = { { 1.0f, 0.4f, 0.10f }, { 1.0f, 0.5f, 0.12f }, { 1.0f, 0.6f, 0.2f }, { 1.0f, 0.5f, 0.35f }, { 1.0f, 0.45f, 0.4f } };
+        const float place = std::clamp(std::log2(currentCutoff / 100.0f) / std::log2(80.0f), 0.0f, 1.0f) * 3.9999f;
+        const int vowel = (int) place;
+        const float part = place - (float) vowel;
+        for (int i = 0; i < 3; ++i)
+        {
+            auto& f = formants[i];
+            const float hz = tones[vowel][i] * std::pow(tones[vowel + 1][i] / tones[vowel][i], part);
+            f.g = std::tan(3.14159265f * std::min(hz / (float) sampleRate, 0.4f));
+            f.k = 1.0f / (4.0f + 14.0f * currentResonance);
+            f.scale = 1.0f / (1.0f + f.g * (f.k + f.g));
+            f.level = levels[vowel][i] + (levels[vowel + 1][i] - levels[vowel][i]) * part;
+        }
+    }
+
+    // Only recomputed when cutoff or resonance move, instead of on every sample
+    void updateCoefficients() noexcept
+    {
+        // 2x internal oversampling for perfect stability under audio-rate modulation:
+        // With 2x oversampling, effective sample rate is 2 * sampleRate
+        // wd is always <= 0.85!
+        float wd = 3.141592653589793f * currentCutoff / (float)(sampleRate * 2.0);
+        wd = std::clamp(wd, 0.0001f, 0.85f);
+        g = fast_tan(wd);
+
+        // Resonance parameter (q factor / damping factor)
+        // At resonance = 1.0, k -> 0.01 (clean self-oscillation with soft saturation)
+        k = 2.0f * (1.0f - currentResonance);
+
+        if (model == FilterModel::Vowel)
+            updateVowel();
+
+        denom1 = 1.0f + g * (k + g);
+        denom2 = 1.0f + g * (k2 + g);
+        coefficientsValid = true;
+    }
+
+    static constexpr float k2 = 1.41421356f;
+    static constexpr float lowestComb = 24.0f; // Hz
+    FilterModel model = FilterModel::Classic;
+    std::vector<float> combBuffer;
+    int combWrite = 0;
+    float combDamping = 0.0f;
+    struct Formant { float g = 0.0f, k = 1.0f, scale = 1.0f, level = 0.0f, s1 = 0.0f, s2 = 0.0f; };
+    Formant formants[3];
+
+    bool coefficientsValid = false;
+    float g = 0.0f;
+    float k = 0.0f;
+    float denom1 = 1.0f;
+    float denom2 = 1.0f;
+
     double sampleRate = 44100.0;
     float currentCutoff = 1000.0f;
     float currentResonance = 0.1f;

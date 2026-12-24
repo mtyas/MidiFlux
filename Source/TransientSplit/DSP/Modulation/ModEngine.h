@@ -4,6 +4,7 @@
 #include "ModEnvelopeFollower.h"
 #include "ModTuringMachine.h"
 #include "ModMatrix.h"
+#include "XYMotionLoop.h"
 #include <array>
 
 class ModEngine
@@ -238,6 +239,12 @@ public:
     float getMacro2() const noexcept { return macro2; }
     float getMacro3() const noexcept { return macro3; }
     float getMacro4() const noexcept { return macro4; }
+    XYMotionLoop& getXYMotion(int pad) noexcept { return xyMotion[static_cast<size_t>(pad)]; }
+
+    /** While the user holds a pad, its recorded movement waits */
+    void setXYHeld(int pad, bool held) noexcept { xyHeld[static_cast<size_t>(pad)].store(held, std::memory_order_relaxed); }
+    bool isXYHeld(int pad) const noexcept { return xyHeld[static_cast<size_t>(pad)].load(std::memory_order_relaxed); }
+
     float getXYPad1X() const noexcept { return xyPad1X; }
     float getXYPad1Y() const noexcept { return xyPad1Y; }
     float getXYPad2X() const noexcept { return xyPad2X; }
@@ -264,6 +271,9 @@ private:
     float xyPad1Y = 0.0f;
     float xyPad2X = 0.0f;
     float xyPad2Y = 0.0f;
+
+    std::array<XYMotionLoop, 2> xyMotion;
+    std::array<std::atomic<bool>, 2> xyHeld {};
 
     ModMatrix matrix;
     std::array<float, ModMatrix::NumDestinations> offsets;

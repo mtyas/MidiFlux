@@ -9,6 +9,7 @@ MidiFluxAudioProcessorEditor::MidiFluxAudioProcessorEditor(MidiFluxAudioProcesso
       scaleSequencer(p.getChain()),
       rack(p.getChain()),
       midiMonitor(p.getChain()),
+      midiDragTile("MidiFlux", [&p](int bars) { return p.getOutputCapture().getLastBars(bars); }),
       virtualKeyboard(21, 88) // A0 to C8 (88 keys)
 {
     setLookAndFeel(&customLookAndFeel);
@@ -39,6 +40,9 @@ MidiFluxAudioProcessorEditor::MidiFluxAudioProcessorEditor(MidiFluxAudioProcesso
     scaleSequencer.setVisible(scaleSequencerVisible);
     addAndMakeVisible(rack);
     addAndMakeVisible(midiMonitor);
+    midiMonitor.onToggleRoll = [this]() { resized(); };
+    midiDragTile.setColours(juce::Colour(0xff161b22), juce::Colour(0xff00e5ff));
+    addAndMakeVisible(midiDragTile);
     addAndMakeVisible(virtualKeyboard);
 
     // Connect panic
@@ -71,7 +75,7 @@ MidiFluxAudioProcessorEditor::MidiFluxAudioProcessorEditor(MidiFluxAudioProcesso
 
     setSize(1180, 680);
     setResizable(true, true);
-    setResizeLimits(900, 540, 2560, 1440);
+    setResizeLimits(1120, 540, 2560, 1440);
     setWantsKeyboardFocus(true);
 }
 
@@ -127,7 +131,9 @@ void MidiFluxAudioProcessorEditor::resized()
         scaleSequencer.setBounds(bounds.removeFromTop(86));
     if (keyboardVisible)
         virtualKeyboard.setBounds(bounds.removeFromBottom(82));
-    midiMonitor.setBounds(bounds.removeFromBottom(28));
+    auto monitorRow = bounds.removeFromBottom(midiMonitor.isRollShown() ? 150 : 28);
+    midiDragTile.setBounds(monitorRow.removeFromRight(150).removeFromBottom(28));
+    midiMonitor.setBounds(monitorRow);
     rack.setBounds(bounds);
 }
 

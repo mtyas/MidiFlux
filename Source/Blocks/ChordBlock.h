@@ -1,7 +1,8 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
+#include <atomic>
 #include <vector>
 
 namespace MidiFlux
@@ -25,15 +26,18 @@ public:
                       juce::MidiBuffer& outputMidi,
                       const BlockContext& ctx) override;
 
+    void seedRandom(uint64_t seed) override { rng.setSeed(seed); }
+
     int getNumParameters() const override;
     const ParameterDefinition& getParameterDef(int index) const override;
     float getParameterValue(int index) const override;
     void setParameterValue(int index, float value) override;
 
-    juce::String getStatusDescription() const override { return lastVoicedChord; }
+    juce::String getStatusDescription() const override;
 
 private:
-    mutable juce::String lastVoicedChord{ "Diatonic Auto" };
+    // The last chord played, for the display: (root note << 8) | chord type, or -1 for none yet
+    std::atomic<int> lastVoicedChord{ -1 };
     float chordType = 0.0f;     // 0: Diatonic Auto, 1: Maj, 2: Min, 3: Dom7, 4: Maj7, 5: Min7, 6: Sus2, 7: Sus4, 8: Dim, 9: 9th, 10: Power
     float inversion = 0.0f;     // 0: Root, 1: 1st, 2: 2nd, 3: 3rd, 4: Random
     float voicing = 0.0f;       // 0: Close, 1: Drop-2, 2: Drop-3, 3: Spread Open
@@ -53,7 +57,7 @@ private:
         int channel;
         int noteNumber;
     };
-    std::unordered_map<int, std::vector<GeneratedNote>> activeChords;
+    HeldNoteMap<FixedVector<GeneratedNote, 8>> activeChords;
 
     struct DelayedStrumNote
     {

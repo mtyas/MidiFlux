@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <cmath>
 #include <algorithm>
+#include <utility>
 
 enum class ReverbFxType
 {
@@ -44,7 +45,14 @@ public:
                  ReverbFxType type, float decaySec, float damping, float tone, float mix)
     {
         if (mix <= 0.001f)
+        {
+            idleSamples = std::min(idleSamples + numSamples, (int)currentSampleRate);
             return;
+        }
+
+        // Off for over a second: start clean instead of releasing an old tail
+        if (std::exchange(idleSamples, 0) >= (int)currentSampleRate)
+            reset();
 
         decaySec = std::clamp(decaySec, 0.1f, 10.0f);
         damping = std::clamp(damping, 0.0f, 1.0f);
@@ -146,6 +154,7 @@ private:
     std::vector<float> preDelayBufferL;
     std::vector<float> preDelayBufferR;
     int preDelayWrite = 0;
+    int idleSamples = 0;
 
     std::vector<float> scratchL;
     std::vector<float> scratchR;

@@ -13,10 +13,14 @@ void FilterBlock::prepare(double, int)
 
 void FilterBlock::reset()
 {
+    passedNotes.clear();
 }
 
 void FilterBlock::allNotesOff(juce::MidiBuffer& outBuffer)
 {
+    for (const auto& [key, passed] : passedNotes)
+        outBuffer.addEvent(juce::MidiMessage::noteOff(key >> 8, key & 0x7f), 0);
+    passedNotes.clear();
     MidiBlock::allNotesOff(outBuffer);
 }
 
@@ -90,6 +94,17 @@ void FilterBlock::processBlock(const juce::MidiBuffer& inputMidi,
         int samplePos = metadata.samplePosition;
         int ch = msg.getChannel();
 
+        if (msg.isNoteOff())
+        {
+            auto* passed = passedNotes.find((ch << 8) | msg.getNoteNumber());
+            if (passed != passedNotes.end())
+            {
+                passedNotes.erase(passed);
+                outputMidi.addEvent(msg, samplePos);
+            }
+            continue;
+        }
+
         if (chFilter > 0 && ch != chFilter)
             continue;
 
@@ -104,16 +119,9 @@ void FilterBlock::processBlock(const juce::MidiBuffer& inputMidi,
             if (vel < mnVel || vel > mxVel)
                 continue;
 
+            passedNotes[(ch << 8) | note] = true;
             outputMidi.addEvent(msg, samplePos);
             triggerActivity();
-        }
-        else if (msg.isNoteOff())
-        {
-            int note = msg.getNoteNumber();
-            if (note >= lNote && note <= hNote)
-            {
-                outputMidi.addEvent(msg, samplePos);
-            }
         }
         else if (msg.isController())
         {

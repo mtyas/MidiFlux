@@ -2,16 +2,25 @@
 
 #include <cmath>
 #include <algorithm>
-#include <cstdlib>
 #include "Envelope.h"
 #include "VintageFilter.h"
 #include "ModMatrix.h"
+#include "ModRandom.h"
+#include "MpeInput.h"
+#include "NoteTuning.h"
+#include "WaveTable.h"
 #include "../Parameters/ParameterIDs.h"
 
 class CrossModVoice
 {
 public:
     CrossModVoice() = default;
+
+    void setFilterModel(FilterModel model)
+    {
+        filterL.setModel(model);
+        filterR.setModel(model);
+    }
 
     void setSampleRate(double newSampleRate)
     {
@@ -21,6 +30,7 @@ public:
         modEnv.setSampleRate(sampleRate);
         filterL.setSampleRate(sampleRate);
         filterR.setSampleRate(sampleRate);
+        invalidateCaches();
         reset();
     }
 
@@ -42,10 +52,15 @@ public:
         hasPlayedNote = false;
         noteVelocity = 1.0f;
         randomSH = 0.0f;
+        expression = {};
+        channel = 0;
+        isHeld = false;
         interVoiceInput = 0.0f;
         interVoiceFilterInput = 0.0f;
         interVoiceRingInput = 0.0f;
     }
+
+    void setSeed(uint32_t seed) noexcept { random.seed(seed); }
 
     void setInitialPhase(float p1, float p2, float subP = 0.0f)
     {
@@ -64,7 +79,7 @@ public:
             filterEnv.noteOn(velocity);
             modEnv.noteOn(velocity);
             // Generate per-note random S&H value (-1 to +1)
-            randomSH = ((float)std::rand() / (float)RAND_MAX) * 2.0f - 1.0f;
+            randomSH = random.nextBipolar();
         }
 
         // Set starting pitch for Osc 1
@@ -96,6 +111,7 @@ public:
 
     void noteOff()
     {
+        isHeld = false;
         ampEnv.noteOff();
         filterEnv.noteOff();
         modEnv.noteOff();
@@ -107,7 +123,23 @@ public:
     }
 
     int getActiveMidiNote() const { return activeMidiNoteNumber; }
+    int getChannel() const noexcept { return channel; }
+
+    /** The key's own bend, pressure and slide. They stay where they were once the key is up,
+        as its channel may already play another note. */
+    void setChannel(int newChannel) noexcept { channel = newChannel; isHeld = true; }
+    void setExpression(const NoteExpression& e) noexcept { if (isHeld) expression = e; }
+    void setTuning(const NoteTuning* t) noexcept { tuning = t; }
+
+    /** Drawn waves replace the oscillator's shape when not null */
+    void setDrawnWaves(const WaveTable* table1, float position1, const WaveTable* table2, float position2) noexcept
+    {
+        drawn1 = table1; drawnPosition1 = position1;
+        drawn2 = table2; drawnPosition2 = position2;
+    }
     float getTargetMidiNote() const { return targetMidiNote; }
+
+    const Envelope& getEnvelope(int index) const { return index == 0 ? ampEnv : index == 1 ? filterEnv : modEnv; }
 
     void setEnvelopes(float ampA, float ampD, float ampS, float ampR,
                       float filtA, float filtD, float filtS, float filtR,
@@ -228,10 +260,9 @@ public:
         float effGlide1 = std::clamp(glideTime1Base + offsets.osc1Glide, 0.0f, 2.5f);
         if (effGlide1 > 0.0005f)
         {
-            float glideSamples1 = effGlide1 * (float)sampleRate;
-            float glideRate1 = 1.0f - std::exp(-1.0f / (glideSamples1 * 0.2f));
             if (std::abs(targetMidiNote - currentMidiNote1) > 0.001f)
-                currentMidiNote1 += glideRate1 * (targetMidiNote - currentMidiNote1);
+                currentMidiNote1 += glideRate1.get(effGlide1, [this](float seconds) { return 1.0f - std::exp(-1.0f / (seconds * (float)sampleRate * 0.2f)); })
+                                    * (targetMidiNote - currentMidiNote1);
             else
                 currentMidiNote1 = targetMidiNote;
         }
@@ -243,10 +274,9 @@ public:
         float effGlide2 = std::clamp(glideTime2Base + offsets.osc2Glide, 0.0f, 2.5f);
         if (effGlide2 > 0.0005f)
         {
-            float glideSamples2 = effGlide2 * (float)sampleRate;
-            float glideRate2 = 1.0f - std::exp(-1.0f / (glideSamples2 * 0.2f));
             if (std::abs(targetMidiNote - currentMidiNote2) > 0.001f)
-                currentMidiNote2 += glideRate2 * (targetMidiNote - currentMidiNote2);
+                currentMidiNote2 += glideRate2.get(effGlide2, [this](float seconds) { return 1.0f - std::exp(-1.0f / (seconds * (float)sampleRate * 0.2f)); })
+                                    * (targetMidiNote - currentMidiNote2);
             else
                 currentMidiNote2 = targetMidiNote;
         }
@@ -261,14 +291,15 @@ public:
         float envModVal = modEnv.getNextSample();
 
         // 3. Compute Pitch for Oscillator 1, Oscillator 2 and Sub Oscillator
-        float pitchBendSemitones = pitchBend * 2.0f; // Standard +/- 2 semitone pitch wheel
-        float semi1 = currentMidiNote1 + (float)osc1Coarse + (osc1Fine * 0.01f)
+        float pitchBendSemitones = pitchBend * 2.0f + expression.bendSemitones; // Standard +/- 2 semitone pitch wheel
+        const auto tuned = [this](float note) { return tuning != nullptr ? tuning->getPitch(note) : note; };
+        float semi1 = tuned(currentMidiNote1) + (float)osc1Coarse + (osc1Fine * 0.01f)
                       + pitchBendSemitones + offsets.osc1PitchSemis;
-        float semi2 = currentMidiNote2 + (float)osc2Coarse + (osc2Fine * 0.01f)
+        float semi2 = tuned(currentMidiNote2) + (float)osc2Coarse + (osc2Fine * 0.01f)
                       + pitchBendSemitones + offsets.osc2PitchSemis;
 
-        float freq1 = 440.0f * std::exp2((semi1 - 69.0f) * 0.08333333333f);
-        float freq2 = 440.0f * std::exp2((semi2 - 69.0f) * 0.08333333333f);
+        float freq1 = pitch1.get(semi1, noteToHz);
+        float freq2 = pitch2.get(semi2, noteToHz);
         freq1 = std::clamp(freq1, 5.0f, 20000.0f);
         freq2 = std::clamp(freq2, 5.0f, 20000.0f);
 
@@ -278,9 +309,20 @@ public:
         float dt1 = freq1 / (float)sampleRate;
         float dt2 = freq2 / (float)sampleRate;
 
+        if (drawn1 != nullptr)
+        {
+            level1 = WaveTable::getLevel(dt1);
+            morph1 = std::clamp(drawnPosition1 + offsets.osc1Wave, 0.0f, 1.0f);
+        }
+        if (drawn2 != nullptr)
+        {
+            level2 = WaveTable::getLevel(dt2);
+            morph2 = std::clamp(drawnPosition2 + offsets.osc2Wave, 0.0f, 1.0f);
+        }
+
         // Sub Oscillator generation (isolated from cross-mod path)
-        float subSemi = currentMidiNote1 - (subOscOctave == SubOscOctave::OctaveMinus1 ? 12.0f : 24.0f) + pitchBendSemitones;
-        float subFreq = 440.0f * std::exp2((subSemi - 69.0f) * 0.08333333333f);
+        float subSemi = tuned(currentMidiNote1) - (subOscOctave == SubOscOctave::OctaveMinus1 ? 12.0f : 24.0f) + pitchBendSemitones;
+        float subFreq = subPitch.get(subSemi, noteToHz);
         subFreq = std::clamp(subFreq, 2.0f, 20000.0f);
         float subPhaseInc = (twoPi * subFreq) / (float)sampleRate;
         float subDt = subFreq / (float)sampleRate;
@@ -311,8 +353,8 @@ public:
                 {
                     float expTerm1 = std::clamp((k2to1 * lastOsc2Out + kInterVoice * boundedCoupling) * 0.35f, -6.0f, 6.0f);
                     float expTerm2 = std::clamp((k1to2 * lastOsc1Out) * 0.35f, -6.0f, 6.0f);
-                    float modFreq1 = freq1 * std::exp2(expTerm1 * 1.44269504f); // 2^expTerm
-                    float modFreq2 = freq2 * std::exp2(expTerm2 * 1.44269504f);
+                    float modFreq1 = (expTerm1 == 0.0f) ? freq1 : freq1 * std::exp2(expTerm1 * 1.44269504f); // 2^expTerm
+                    float modFreq2 = (expTerm2 == 0.0f) ? freq2 : freq2 * std::exp2(expTerm2 * 1.44269504f);
                     modFreq1 = std::clamp(modFreq1, 0.1f, (float)(sampleRate * 0.48));
                     modFreq2 = std::clamp(modFreq2, 0.1f, (float)(sampleRate * 0.48));
 
@@ -322,8 +364,8 @@ public:
                     phase2 += (twoPi * modFreq2 / (float)sampleRate) * 0.5f;
                     if (phase2 >= twoPi) phase2 -= twoPi;
 
-                    currentOsc1 = evaluateWaveform(osc1Waveform, phase1, dt1);
-                    currentOsc2 = evaluateWaveform(osc2Waveform, phase2, dt2);
+                    currentOsc1 = readOsc1(osc1Waveform, phase1, dt1);
+                    currentOsc2 = readOsc2(osc2Waveform, phase2, dt2);
                     break;
                 }
 
@@ -336,10 +378,10 @@ public:
                     if (phase2 >= twoPi) phase2 -= twoPi;
 
                     float modToOsc1 = k2to1 * lastOsc2Out + kInterVoice * boundedCoupling;
-                    currentOsc1 = evaluateWaveform(osc1Waveform, phase1 + modToOsc1, dt1);
+                    currentOsc1 = readOsc1(osc1Waveform, phase1 + modToOsc1, dt1);
 
                     float modToOsc2 = k1to2 * currentOsc1;
-                    currentOsc2 = evaluateWaveform(osc2Waveform, phase2 + modToOsc2, dt2);
+                    currentOsc2 = readOsc2(osc2Waveform, phase2 + modToOsc2, dt2);
                     break;
                 }
 
@@ -359,8 +401,8 @@ public:
                     while (phase2 >= twoPi) phase2 -= twoPi;
                     while (phase2 < 0.0f)   phase2 += twoPi;
 
-                    currentOsc1 = evaluateWaveform(osc1Waveform, phase1, dt1);
-                    currentOsc2 = evaluateWaveform(osc2Waveform, phase2, dt2);
+                    currentOsc1 = readOsc1(osc1Waveform, phase1, dt1);
+                    currentOsc2 = readOsc2(osc2Waveform, phase2, dt2);
                     break;
                 }
 
@@ -372,8 +414,8 @@ public:
                     phase2 += phaseInc2 * 0.5f;
                     if (phase2 >= twoPi) phase2 -= twoPi;
 
-                    float raw1 = evaluateWaveform(osc1Waveform, phase1, dt1);
-                    float raw2 = evaluateWaveform(osc2Waveform, phase2, dt2);
+                    float raw1 = readOsc1(osc1Waveform, phase1, dt1);
+                    float raw2 = readOsc2(osc2Waveform, phase2, dt2);
 
                     float amFactor1 = std::clamp(1.0f + (k2to1 * 0.15f * lastOsc2Out) + (kInterVoice * 0.15f * boundedCoupling), 0.0f, 2.0f);
                     float amFactor2 = std::clamp(1.0f + (k1to2 * 0.15f * raw1), 0.0f, 2.0f);
@@ -391,8 +433,8 @@ public:
                     phase2 += phaseInc2 * 0.5f;
                     if (phase2 >= twoPi) phase2 -= twoPi;
 
-                    float raw1 = evaluateWaveform(osc1Waveform, phase1, dt1);
-                    float raw2 = evaluateWaveform(osc2Waveform, phase2, dt2);
+                    float raw1 = readOsc1(osc1Waveform, phase1, dt1);
+                    float raw2 = readOsc2(osc2Waveform, phase2, dt2);
 
                     float ringAmount1 = std::clamp(k2to1 * 0.15f + kInterVoice * 0.15f, 0.0f, 1.0f);
                     float ringAmount2 = std::clamp(k1to2 * 0.15f, 0.0f, 1.0f);
@@ -429,10 +471,14 @@ public:
         float angle1 = (1.0f - effectiveWidth) * 0.7853981633974483f; // when w=0 -> pi/4 (center), when w=1 -> 0 (hard L)
         float angle2 = (1.0f + effectiveWidth) * 0.7853981633974483f; // when w=0 -> pi/4 (center), when w=1 -> pi/2 (hard R)
 
-        float osc1L = std::cos(angle1);
-        float osc1R = std::sin(angle1);
-        float osc2L = std::cos(angle2);
-        float osc2R = std::sin(angle2);
+        if (effectiveWidth != cachedWidth)
+        {
+            cachedWidth = effectiveWidth;
+            osc1L = std::cos(angle1);
+            osc1R = std::sin(angle1);
+            osc2L = std::cos(angle2);
+            osc2R = std::sin(angle2);
+        }
 
         float lev1 = std::clamp(osc1Level + offsets.osc1Level, 0.0f, 1.0f);
         float lev2 = std::clamp(osc2Level + offsets.osc2Level, 0.0f, 1.0f);
@@ -447,7 +493,7 @@ public:
         float totalCutoffOctaves = keyTrackOctaves + envCutoffOffset + offsets.filterCutoffOctaves
                                    + (interVoiceFilterInput * (kInterVoice * 0.25f));
 
-        float effectiveCutoff = filterCutoffBase * std::exp2(totalCutoffOctaves);
+        float effectiveCutoff = filterCutoffBase * cutoffScale.get(totalCutoffOctaves, [](float octaves) { return std::exp2(octaves); });
         effectiveCutoff = std::clamp(effectiveCutoff, 15.0f, 20000.0f);
 
         float effectiveResonance = std::clamp(filterResonanceBase + offsets.filterResonance, 0.0f, 1.0f);
@@ -481,9 +527,15 @@ public:
         }
         else
         {
-            float panAngle = (effectivePan + 1.0f) * 0.7853981633974483f;
-            outL = vcaOutL * std::cos(panAngle) * 1.41421356f;
-            outR = vcaOutR * std::sin(panAngle) * 1.41421356f;
+            if (effectivePan != cachedPan)
+            {
+                cachedPan = effectivePan;
+                const float panAngle = (effectivePan + 1.0f) * 0.7853981633974483f;
+                panL = std::cos(panAngle);
+                panR = std::sin(panAngle);
+            }
+            outL = vcaOutL * panL * 1.41421356f;
+            outR = vcaOutR * panR * 1.41421356f;
         }
     }
 
@@ -500,12 +552,70 @@ public:
         sources.velocity = noteVelocity;
         sources.modWheel = modWheel;
         sources.pitchBend = pitchBend;
-        sources.aftertouch = aftertouch;
+        sources.aftertouch = std::max(aftertouch, expression.pressure);
+        sources.slide = expression.slide;
         // KeyTrack source in octaves relative to Middle C (60)
         sources.keyTrack = (targetMidiNote - 60.0f) / 12.0f;
     }
 
 private:
+    /** Remembers the last result of a costly function: most inputs stay constant between samples */
+    struct Cached
+    {
+        template <typename Function>
+        float get(float input, Function&& function)
+        {
+            if (!valid || input != lastInput)
+            {
+                lastInput = input;
+                value = function(input);
+                valid = true;
+            }
+            return value;
+        }
+
+        float lastInput = 0.0f;
+        float value = 0.0f;
+        bool valid = false;
+    };
+
+    float readOsc1(OscWaveform shape, float phase, float dt) const noexcept
+    {
+        return drawn1 != nullptr ? drawn1->read(phase, morph1, level1) : evaluateWaveform(shape, phase, dt);
+    }
+
+    float readOsc2(OscWaveform shape, float phase, float dt) const noexcept
+    {
+        return drawn2 != nullptr ? drawn2->read(phase, morph2, level2) : evaluateWaveform(shape, phase, dt);
+    }
+
+    const NoteTuning* tuning = nullptr;
+    const WaveTable* drawn1 = nullptr;
+    const WaveTable* drawn2 = nullptr;
+    float drawnPosition1 = 0.0f, drawnPosition2 = 0.0f, morph1 = 0.0f, morph2 = 0.0f;
+    int level1 = 0, level2 = 0;
+    NoteExpression expression;
+    int channel = 0;
+    bool isHeld = false;
+
+    static float noteToHz(float semitones) noexcept
+    {
+        return 440.0f * std::exp2((semitones - 69.0f) * 0.08333333333f);
+    }
+
+    void invalidateCaches() noexcept
+    {
+        glideRate1.valid = false;
+        glideRate2.valid = false;
+    }
+
+    Cached glideRate1, glideRate2, pitch1, pitch2, subPitch, cutoffScale;
+    float cachedWidth = -1.0f;
+    float osc1L = 0.0f, osc1R = 0.0f, osc2L = 0.0f, osc2R = 0.0f;
+    float cachedPan = -2.0f;
+    float panL = 0.0f, panR = 0.0f;
+    ModRandom random;
+
     double sampleRate = 44100.0;
     Envelope ampEnv;
     Envelope filterEnv;

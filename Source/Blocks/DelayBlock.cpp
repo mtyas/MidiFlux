@@ -12,7 +12,7 @@ void DelayBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     reset();
-    activeEchoes.reserve(256);
+    activeEchoes.reserve(4096);
 }
 
 void DelayBlock::reset()
@@ -166,6 +166,8 @@ void DelayBlock::processBlock(const juce::MidiBuffer& inputMidi,
                 int offDelay = onDelay + noteDur;
 
                 uint8_t outVel = static_cast<uint8_t>(juce::jlimit(1, 127, (int)std::round(currentVel)));
+                if (activeEchoes.size() + 2 > activeEchoes.capacity())
+                    break;
                 activeEchoes.push_back({ ch, echoPitch, outVel, onDelay, true });
                 activeEchoes.push_back({ ch, echoPitch, 0, offDelay, false });
             }

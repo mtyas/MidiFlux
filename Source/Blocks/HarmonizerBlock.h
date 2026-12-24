@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_map>
+#include "../Common/FixedContainers.h"
 #include <vector>
 
 namespace MidiFlux
@@ -25,6 +25,8 @@ public:
                       juce::MidiBuffer& outputMidi,
                       const BlockContext& ctx) override;
 
+    void seedRandom(uint64_t seed) override { rng.setSeed(seed); }
+
     int getNumParameters() const override;
     const ParameterDefinition& getParameterDef(int index) const override;
     float getParameterValue(int index) const override;
@@ -46,7 +48,7 @@ private:
         int channel;
         int noteNumber;
     };
-    std::unordered_map<int, std::vector<HarmonyVoiceNote>> activeVoices;
+    HeldNoteMap<FixedVector<HarmonyVoiceNote, 8>> activeVoices;
 
     int calcVoicePitch(int rootNote, int mode, const BlockContext& ctx) const;
 };

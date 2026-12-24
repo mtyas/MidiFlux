@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -38,6 +39,9 @@ private:
     float maxVel = 127.0f;       // 1 - 127
     float passCC = 1.0f;         // 0: Off, 1: On
     float passPB = 1.0f;         // 0: Off, 1: On
+
+    // Notes let through and still held. Their note-offs pass even if the filter has changed since.
+    HeldNoteMap<bool> passedNotes;
 };
 
 } // namespace MidiFlux

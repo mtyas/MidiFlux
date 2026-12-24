@@ -28,8 +28,8 @@ public:
     {
         currentSampleRate = std::max(1000.0, sampleRate);
         
-        // Lookahead buffer: ~3ms max lookahead (192 samples at 48kHz, up to 768 at 192kHz)
-        maxLookaheadSamples = static_cast<int>(currentSampleRate * 0.005) + 8;
+        // Lookahead buffer: 10 ms, the top of the Lookahead control
+        maxLookaheadSamples = static_cast<int>(currentSampleRate * 0.010) + 8;
         lookaheadBufferL.assign(maxLookaheadSamples, 0.0f);
         lookaheadBufferR.assign(maxLookaheadSamples, 0.0f);
         lookaheadWritePos = 0;
@@ -80,6 +80,8 @@ public:
         updateCoefficients();
     }
 
+    int getMaxLookaheadSamples() const noexcept { return maxLookaheadSamples - 1; }
+
     int getLatencySamples() const noexcept
     {
         return currentLookahead;
@@ -92,7 +94,8 @@ public:
                  float* transOutL, float* transOutR,
                  float* sustOutL, float* sustOutR,
                  int numSamples,
-                 float* delayedDryOutL = nullptr, float* delayedDryOutR = nullptr)
+                 float* delayedDryOutL = nullptr, float* delayedDryOutR = nullptr,
+                 const float* detectL = nullptr, const float* detectR = nullptr)
     {
         if (numSamples <= 0) return;
 
@@ -128,9 +131,9 @@ public:
 
             lookaheadWritePos = (lookaheadWritePos + 1) % maxLookaheadSamples;
 
-            // Amplitude envelope tracking (instantaneous absolute input)
-            const float absL = std::abs(xL);
-            const float absR = std::abs(xR);
+            // Amplitude envelope tracking of the input, or of the sidechain if there is one
+            const float absL = std::abs(detectL ? detectL[i] : xL);
+            const float absR = std::abs(detectR ? detectR[i] : xR);
 
             // Fast follower update
             if (absL > envFastL)

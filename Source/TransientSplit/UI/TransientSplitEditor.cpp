@@ -2,7 +2,7 @@
 #include "../TransientSplitProcessor.h"
 
 TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
-    : AudioProcessorEditor(&p), processor(p)
+    : AudioProcessorEditor(&p), processor(p), abBtn(p.getABCompare())
 {
     setLookAndFeel(&lnf);
     setWantsKeyboardFocus(true);
@@ -22,6 +22,7 @@ TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
     undoBtn.onClick = [this]() { processor.getUndoManager().undo(); };
     redoBtn.onClick = [this]() { processor.getUndoManager().redo(); };
     addAndMakeVisible(undoBtn);
+    addAndMakeVisible(abBtn);
     addAndMakeVisible(redoBtn);
 
     // Preset Controls
@@ -107,11 +108,35 @@ TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
 
     limiterButton.getProperties().set("accentColor", juce::Colour(0xffff9500).toString());
     addAndMakeVisible(limiterButton);
+    hqButton.getProperties().set("accentColor", juce::Colour(0xff38bdf8).toString());
+    hqButton.setTooltip("High quality: runs the distortion effects at four times the sample rate, for cleaner highs. Uses more CPU.");
+    addAndMakeVisible(hqButton);
 
     outputRoutingCombo.addItem("Stereo Mix (2 Ch)", 1);
     outputRoutingCombo.addItem("Split Direct (4 Ch)", 2);
     outputRoutingCombo.addItem("Auto (DAW Bus)", 3);
+    outputRoutingCombo.setTooltip("Stereo Mix: every bus on the main output.  Split Direct: Attack on output 1 and Body on output 2, "
+                                  "without effects.  Auto: uses the outputs your DAW has switched on.");
     addAndMakeVisible(outputRoutingCombo);
+
+    listenLabel.setText("LISTEN", juce::dontSendNotification);
+    listenLabel.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+    listenLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
+    addAndMakeVisible(listenLabel);
+    if (auto* listen = dynamic_cast<juce::AudioParameterChoice*>(processor.getAPVTS().getParameter(IDs::listen.getParamID())))
+        listenCombo.addItemList(listen->choices, 1);
+    listenCombo.setTooltip("Plays one split on its own, before the effects");
+    addAndMakeVisible(listenCombo);
+
+    matchButton.getProperties().set("accentColor", juce::Colour(0xff34d399).toString());
+    matchButton.setTooltip("Loudness match: keeps the processed sound as loud as the input, for a fair comparison");
+    addAndMakeVisible(matchButton);
+    differenceButton.getProperties().set("accentColor", juce::Colour(0xffec4899).toString());
+    differenceButton.setTooltip("Difference: plays only what OmniSplit adds or takes away. Silence means nothing changed.");
+    addAndMakeVisible(differenceButton);
+    matchLabel.setFont(juce::FontOptions(9.5f));
+    matchLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
+    addAndMakeVisible(matchLabel);
 
     // APVTS Attachments for Master
     auto& apvts = processor.getAPVTS();
@@ -120,6 +145,10 @@ TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
     outGainAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::masterGain.getParamID(), outGainSlider);
     limiterAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::masterLimiter.getParamID(), limiterButton);
     outputRoutingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, IDs::outputRoutingMode.getParamID(), outputRoutingCombo);
+    listenAttachment        = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, IDs::listen.getParamID(), listenCombo);
+    hqAttachment            = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::hqDistortion.getParamID(), hqButton);
+    matchAttachment         = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::loudnessMatch.getParamID(), matchButton);
+    differenceAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::difference.getParamID(), differenceButton);
 
     // Top Navigation Tabs Setup
     auto setupNavBtn = [](juce::TextButton& btn, const juce::Colour& accent)
@@ -170,7 +199,7 @@ TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
     addChildComponent(*modMatrixPanel);
 
     // Footer Status
-    statusLabel.setText("OMNISPLIT Multi-Split Modular FX Processor  •  Created by mtyas", juce::dontSendNotification);
+    statusLabel.setText(juce::String::fromUTF8("OMNISPLIT Multi-Split Modular FX Processor  •  Created by mtyas"), juce::dontSendNotification);
     statusLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
     statusLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
     statusLabel.setJustificationType(juce::Justification::centredLeft);
@@ -295,7 +324,11 @@ void TransientSplitEditor::timerCallback()
     const float inDb = (inPk > 1e-5f) ? 20.0f * std::log10(inPk) : -60.0f;
     const float outDb = (outPk > 1e-5f) ? 20.0f * std::log10(outPk) : -60.0f;
 
-    statusLabel.setText("OMNISPLIT • Created by mtyas  |  In: " + juce::String(inDb, 1) + " dB  |  Out: " + juce::String(outDb, 1) + " dB", juce::dontSendNotification);
+    statusLabel.setText(juce::String::fromUTF8("OMNISPLIT • Created by mtyas  |  In: ") + juce::String(inDb, 1) + " dB  |  Out: " + juce::String(outDb, 1) + " dB", juce::dontSendNotification);
+
+    const float matchDb = processor.getEngine().getMatchGainDb();
+    matchLabel.setText(matchButton.getToggleState() ? (matchDb >= 0.0f ? "+" : "") + juce::String(matchDb, 1) + " dB" : juce::String(),
+                       juce::dontSendNotification);
 }
 
 void TransientSplitEditor::paint(juce::Graphics& g)
@@ -333,7 +366,9 @@ void TransientSplitEditor::resized()
     undoBtn.setBounds(pRow1.removeFromLeft(48));
     pRow1.removeFromLeft(4);
     redoBtn.setBounds(pRow1.removeFromLeft(48));
-    pRow1.removeFromLeft(8);
+    pRow1.removeFromLeft(4);
+    abBtn.setBounds(pRow1.removeFromLeft(38));
+    pRow1.removeFromLeft(4);
     prevPresetBtn.setBounds(pRow1.removeFromLeft(24));
     pRow1.removeFromLeft(2);
     nextPresetBtn.setBounds(pRow1.removeFromLeft(24));
@@ -365,9 +400,23 @@ void TransientSplitEditor::resized()
 
     masterArea.removeFromLeft(8);
     auto mRight = masterArea;
-    limiterButton.setBounds(mRight.removeFromTop(24));
+    auto switchRow = mRight.removeFromTop(24);
+    hqButton.setBounds(switchRow.removeFromRight(50));
+    limiterButton.setBounds(switchRow);
     mRight.removeFromTop(4);
     outputRoutingCombo.setBounds(mRight.removeFromTop(22));
+
+    // Compare controls between the presets and the master section
+    header.removeFromLeft(16);
+    auto compareArea = header.removeFromLeft(juce::jmin(220, header.getWidth()));
+    auto listenRow = compareArea.removeFromTop(24);
+    listenLabel.setBounds(listenRow.removeFromLeft(48));
+    listenCombo.setBounds(listenRow.reduced(0, 1));
+    compareArea.removeFromTop(4);
+    auto compareRow = compareArea.removeFromTop(22);
+    matchButton.setBounds(compareRow.removeFromLeft(78));
+    differenceButton.setBounds(compareRow.removeFromLeft(64));
+    matchLabel.setBounds(compareRow);
 
     // 2. Footer (26px)
     auto footer = area.removeFromBottom(26).reduced(12, 2);

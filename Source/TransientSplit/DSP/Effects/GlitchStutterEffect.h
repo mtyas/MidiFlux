@@ -92,7 +92,7 @@ public:
             if (++sampleTimer >= sliceSamples)
             {
                 sampleTimer = 0;
-                const float r = static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX);
+                const float r = random.nextFloat();
                 if (r < triggerProb && repeatsLeft <= 0)
                 {
                     stutterActive = true;

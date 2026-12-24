@@ -137,6 +137,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         "Stereo Mix (2 Ch)", "Split Direct (4 Ch)", "Auto (DAW Bus)"
     };
 
+    const auto panAttributes = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction([](float value, int)
+        {
+            const int percent = juce::roundToInt(value * 100.0f);
+            return percent == 0 ? juce::String("C") : (percent < 0 ? "L " : "R ") + juce::String(std::abs(percent));
+        })
+        .withValueFromStringFunction([](const juce::String& text)
+        {
+            const float amount = text.retainCharacters("0123456789.-").getFloatValue() * 0.01f;
+            return text.trim().startsWithIgnoreCase("L") ? -std::abs(amount) : amount;
+        });
+
     // 1. Pre-Processors: Transient Splitter
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         IDs::transientAttack, "Attack Time",
@@ -178,11 +190,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         IDs::transientPan, "Transient Pan",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f, panAttributes));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         IDs::sustainPan, "Sustain Pan",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f, panAttributes));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         IDs::transientSolo, "Transient Solo", false));
@@ -308,7 +320,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         IDs::masterLimiter, "Soft Ceiling Limiter", true));
 
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
-        IDs::outputRoutingMode, "Output Routing", outputRoutingChoices, 0));
+        IDs::outputRoutingMode, "Output Routing", outputRoutingChoices, 2));
+
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        IDs::listen, "Listen",
+        juce::StringArray { "Off", "Attack", "Body", "Filter 1", "Filter 2", "Filter 3", "Left (L)", "Right (R)",
+                            "Mid (M)", "Side (S)", "Dynamic High", "Dynamic Low", "Harmonic", "Noise",
+                            "In-Phase", "Spatial" }, 0));
+
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        IDs::loudnessMatch, "Loudness Match", false));
+
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        IDs::difference, "Difference (Wet - Dry)", false));
 
     // 4. Slots 1..4 (Transient Chain)
     for (int i = 0; i < 4; ++i)
@@ -496,6 +520,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
             IDs::getModSlotDepth(i), prefix + "Amount",
             juce::NormalisableRange<float>(-1.0f, 1.0f, 0.0001f), 0.0f));
     }
+
+    // Later additions stay at the end, so that hosts which count parameters find the old ones where they were
+    params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::hqDistortion, "HQ Distortion", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::splitSidechain, "Split From Sidechain", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::spectralHq, "HQ Harmonic Split", false));
 
     return { params.begin(), params.end() };
 }

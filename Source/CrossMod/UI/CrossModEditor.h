@@ -7,9 +7,13 @@
 #include "ModMatrixComponent.h"
 #include "FxSectionComponent.h"
 #include "CrossModKnob.h"
+#include "TuningButton.h"
+#include "PresetBox.h"
+#include "WaveEditorComponent.h"
+#include "EnvelopeGraph.h"
 #include "../CrossModProcessor.h"
 
-class CrossModEditor : public juce::AudioProcessorEditor, public juce::Timer
+class CrossModEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, public juce::Timer
 {
 public:
     explicit CrossModEditor(CrossModProcessor& p);
@@ -24,15 +28,19 @@ private:
     VintageLookAndFeel vintageLaf;
 
     // Header Controls
-    juce::ComboBox presetBox;
+    PresetBox presetBox { "CrossMod" };
     juce::TextButton prevPresetBtn { "<" };
     juce::TextButton nextPresetBtn { ">" };
     juce::TextButton savePresetBtn { "SAVE" };
     juce::TextButton loadPresetBtn { "LOAD" };
     juce::TextButton openFolderBtn { "DIR" };
     juce::TextButton undoBtn { "UNDO" };
+    ABButton abBtn;
     juce::TextButton redoBtn { "REDO" };
     juce::TextButton midiBtn { "MIDI" };
+    juce::TextButton patternBtn { "ARP" };
+    TuningButton tuneBtn;
+    juce::TooltipWindow tooltips { this, 600 };
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     // Voice & Polyphony
@@ -41,6 +49,7 @@ private:
     CrossModKnob glide1Knob;
     CrossModKnob glide2Knob;
     CrossModKnob voiceXModKnob;
+    CrossModKnob unisonVoicesKnob, unisonDetuneKnob, unisonWidthKnob;
 
     // Osc 1
     juce::ComboBox osc1WaveformBox;
@@ -48,6 +57,8 @@ private:
     CrossModKnob osc1CoarseKnob;
     CrossModKnob osc1FineKnob;
     CrossModKnob osc1LevelKnob;
+    CrossModKnob osc1WaveKnob;
+    juce::TextButton osc1DrawBtn { "DRAW" };
 
     // Sub Osc
     juce::ComboBox subOscWaveformBox;
@@ -69,6 +80,8 @@ private:
     CrossModKnob osc2CoarseKnob;
     CrossModKnob osc2FineKnob;
     CrossModKnob osc2LevelKnob;
+    CrossModKnob osc2WaveKnob;
+    juce::TextButton osc2DrawBtn { "DRAW" };
 
     // Filter (VCF)
     CrossModKnob filterCutoffKnob;
@@ -77,6 +90,8 @@ private:
     CrossModKnob filterKeyTrackKnob;
     CrossModKnob filterEnvAmtKnob;
     juce::ComboBox filterTypeBox;
+    juce::ComboBox filterModelBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> filterModelAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> filterTypeAttachment;
 
     // VCA & Master
@@ -102,8 +117,11 @@ private:
     CrossModKnob ampAttackKnob, ampDecayKnob, ampSustainKnob, ampReleaseKnob;
     CrossModKnob filtAttackKnob, filtDecayKnob, filtSustainKnob, filtReleaseKnob;
     CrossModKnob modAttackKnob, modDecayKnob, modSustainKnob, modReleaseKnob;
+    EnvelopeGraph ampGraph { processor, 0, juce::Colour(0xfff1c40f) };
+    EnvelopeGraph filterGraph { processor, 1, juce::Colour(0xff2ecc71) };
+    EnvelopeGraph modGraph { processor, 2, juce::Colour(0xffe0dcd3) };
 
-    // Modulation Matrix Table (8 Slots)
+    // Modulation Matrix Table (16 Slots)
     ModMatrixComponent modMatrixComponent;
 
     // Studio Multi-FX Section (Modulation, Delay, Reverb, Order)

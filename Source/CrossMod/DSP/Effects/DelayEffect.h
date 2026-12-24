@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <utility>
 #include <cmath>
 #include <algorithm>
 #include "../VintageFilter.h"
@@ -59,7 +60,14 @@ public:
                  DelayFxType type, float timeSec, float feedback, float tone, float mix)
     {
         if (mix <= 0.0001f && currentMix <= 0.0001f)
+        {
+            idleSamples = std::min(idleSamples + numSamples, maxDelaySamples);
             return;
+        }
+
+        // Off for over two seconds: start clean instead of replaying old echoes
+        if (std::exchange(idleSamples, 0) >= maxDelaySamples)
+            reset();
 
         float effectiveTimeSec = timeSec;
         if (syncEnabled)
@@ -178,16 +186,16 @@ public:
 private:
     inline float readDelayCubic(const std::vector<float>& buffer, float delaySamples) const noexcept
     {
-        float readPos = (float)writeIndex - delaySamples;
-        while (readPos < 0.0f) readPos += (float)maxDelaySamples;
-        while (readPos >= (float)maxDelaySamples) readPos -= (float)maxDelaySamples;
-
-        int i1 = (int)readPos;
+        // Split the delay itself into whole and fractional samples: a float position in a buffer
+        // this long has too few bits left for an accurate fraction
+        const int whole = (int)delaySamples;
+        const float frac = 1.0f - (delaySamples - (float)whole);
+        int i1 = writeIndex - whole - 1;
+        if (i1 < 0) i1 += maxDelaySamples;
         int i0 = (i1 - 1 + maxDelaySamples) % maxDelaySamples;
         int i2 = (i1 + 1) % maxDelaySamples;
         int i3 = (i1 + 2) % maxDelaySamples;
 
-        float frac = readPos - (float)i1;
 
         float y0 = buffer[i0];
         float y1 = buffer[i1];
@@ -208,6 +216,7 @@ private:
     std::vector<float> delayBufferL;
     std::vector<float> delayBufferR;
     int writeIndex = 0;
+    int idleSamples = 0;
 
     float smoothedDelaySamples = 15000.0f;
     float targetDelaySamples = 15000.0f;

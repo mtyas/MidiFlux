@@ -8,7 +8,8 @@
 #include <array>
 
 class EffectSlotComponent : public juce::Component,
-                            public juce::AudioProcessorValueTreeState::Listener
+                            public juce::AudioProcessorValueTreeState::Listener,
+                            private juce::AsyncUpdater
 {
 public:
     EffectSlotComponent(juce::AudioProcessorValueTreeState& apvts, TransientSplitEngine& engineToUse, int slotIndex);
@@ -26,6 +27,8 @@ public:
     void parameterChanged(const juce::String& parameterID, float newValue) override;
 
 private:
+    void handleAsyncUpdate() override;
+
     juce::AudioProcessorValueTreeState& apvts;
     TransientSplitEngine& engine;
     int globalSlotIdx; // 0..7

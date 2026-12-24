@@ -36,6 +36,7 @@ target_sources(MidiFlux PRIVATE
     Source/Common/ScaleProgression.h
     Source/Common/RandomUtils.h
     Source/Common/MidiBlock.h
+    Source/Common/MidiCapture.h
     Source/Common/MidiBlockFactory.h
     Source/Common/MidiBlockFactory.cpp
 
@@ -71,11 +72,18 @@ target_sources(MidiFlux PRIVATE
     Source/Blocks/EuclideanBlock.h
     Source/Blocks/EuclideanBlock.cpp
     Source/Blocks/HarmonizerBlock.h
+    Source/Blocks/BasicBlock.h
+    Source/Blocks/ChordFollowBlock.h
+    Source/Blocks/VoiceLeadingBlock.h
+    Source/Blocks/ChannelSpreadBlock.h
+    Source/Common/ChordDetector.h
     Source/Blocks/HarmonizerBlock.cpp
 
     # Engine
     Source/Engine/MidiChainProcessor.h
     Source/Engine/MidiChainProcessor.cpp
+    Source/Engine/HostParameters.h
+    Source/Engine/HostParameters.cpp
     Source/Engine/MidiLearnManager.h
     Source/Engine/MidiLearnManager.cpp
     Source/Engine/PresetManager.h
@@ -139,6 +147,13 @@ target_link_libraries(MidiFluxTests PRIVATE
     juce::juce_core
 )
 target_include_directories(MidiFluxTests PRIVATE Source)
+
+# These tests check with assert(), which a Release build would otherwise compile out
+target_compile_options(MidiFluxTests PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
+# Windows gives a program 1 MB of stack, macOS and Linux 8 MB. The tests keep whole plugins there
+if(MSVC)
+    target_link_options(MidiFluxTests PRIVATE /STACK:8388608)
+endif()
 
 # ==============================================================================
 # CrossMod Synthesizer (VST3, Standalone, CLAP)
@@ -223,16 +238,9 @@ clap_juce_extensions_plugin(TARGET CrossMod
 )
 
 # CrossMod Unit Tests
-add_executable(CrossModTests Tests/CrossModTests.cpp
-    Source/CrossMod/DSP/CrossModEngine.cpp
-    Source/CrossMod/Parameters/ParameterIDs.cpp
-    Source/CrossMod/Presets/PresetManager.cpp
-    Source/CrossMod/MIDI/MidiLearnManager.cpp
-)
+add_executable(CrossModTests Tests/CrossModTests.cpp)
 target_link_libraries(CrossModTests PRIVATE
-    juce::juce_audio_basics
-    juce::juce_audio_processors
-    juce::juce_gui_basics
+    CrossMod
     juce::juce_core
 )
 target_include_directories(CrossModTests PRIVATE Source Source/CrossMod)
@@ -372,18 +380,15 @@ clap_juce_extensions_plugin(TARGET OmniSplit
 )
 
 # OmniSplit Unit Tests
-add_executable(OmniSplitTests Tests/TransientSplitTests.cpp
-    Source/TransientSplit/Parameters/ParameterIDs.cpp
-    Source/TransientSplit/Presets/PresetManager.cpp
-)
+add_executable(OmniSplitTests Tests/TransientSplitTests.cpp)
 target_link_libraries(OmniSplitTests PRIVATE
-    juce::juce_audio_basics
-    juce::juce_audio_processors
-    juce::juce_gui_basics
+    OmniSplit
     juce::juce_core
-    juce::juce_dsp
 )
 target_include_directories(OmniSplitTests PRIVATE Source Source/TransientSplit)
+
+# These tests check with assert(), which a Release build would otherwise compile out
+target_compile_options(OmniSplitTests PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
 
 
 

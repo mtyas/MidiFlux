@@ -1,5 +1,6 @@
 #pragma once
 
+#include <juce_core/juce_core.h>
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
@@ -134,10 +135,10 @@ private:
         uint32_t newBit = oldestBit ^ 1;
 
         // Probabilistic mutation / random bit flip
-        const float r = static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX);
+        const float r = random.nextFloat();
         if (r < mutationProb)
         {
-            newBit = (std::rand() % 2 == 0) ? 1 : 0;
+            newBit = random.nextBool() ? 1 : 0;
         }
 
         // Shift register left by 1 and put newBit at LSB
@@ -167,4 +168,6 @@ private:
     float glideAmount = 0.1f;
     float targetVoltage = 0.0f;
     float currentVoltage = 0.0f;
+
+    juce::Random random;
 };

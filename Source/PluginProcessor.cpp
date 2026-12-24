@@ -12,6 +12,7 @@ MidiFluxAudioProcessor::MidiFluxAudioProcessor()
 {
     // Load default factory preset: Generative Ambient Arp
     PresetManager::applyPreset(chain, 0);
+    hostParameters.hostHasLoadedState();
 }
 
 MidiFluxAudioProcessor::~MidiFluxAudioProcessor()
@@ -66,6 +67,7 @@ void MidiFluxAudioProcessor::injectVirtualMidi(const juce::MidiMessage& msg)
 
 void MidiFluxAudioProcessor::triggerPanic()
 {
+    chain.releaseHeldNotes();
     std::lock_guard<std::mutex> lock(virtualMidiMutex);
     for (int ch = 1; ch <= 16; ++ch)
     {
@@ -120,6 +122,8 @@ void MidiFluxAudioProcessor::processBlock(juce::AudioBuffer<float>& audioBuffer,
 
     chain.setIsDawPlaying(ctx.isPlaying);
     chain.processMidi(midiMessages, ctx);
+    outputCapture.record(midiMessages, ctx.numSamples, ctx.sampleRate, ctx.bpm,
+                         ctx.timeSigNumerator * 4.0 / juce::jmax(1, ctx.timeSigDenominator), ctx.isPlaying, ctx.ppqPosition);
 }
 
 bool MidiFluxAudioProcessor::hasEditor() const
@@ -134,10 +138,14 @@ juce::AudioProcessorEditor* MidiFluxAudioProcessor::createEditor()
 
 void MidiFluxAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    hostParameters.applyWaitingChanges();
     auto vt = chain.getState();
     std::unique_ptr<juce::XmlElement> xml(vt.createXml());
     if (xml != nullptr)
+    {
+        xml->setAttribute("mpe", chain.isMpe()); // belongs to the controller, so presets leave it alone
         copyXmlToBinary(*xml, destData);
+    }
 }
 
 void MidiFluxAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
@@ -148,7 +156,9 @@ void MidiFluxAudioProcessor::setStateInformation(const void* data, int sizeInByt
         juce::ValueTree vt = juce::ValueTree::fromXml(*xmlState);
         if (vt.isValid())
         {
+            chain.setMpe(xmlState->getBoolAttribute("mpe"));
             chain.setState(vt);
+            hostParameters.hostHasLoadedState();
         }
     }
 }

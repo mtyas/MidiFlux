@@ -12,9 +12,7 @@ void QuantizerBlock::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     reset();
-    noteMap.reserve(64);
-    delayedQueue.reserve(128);
-    noteDelayMap.reserve(128);
+    delayedQueue.reserve(1024);
 }
 
 void QuantizerBlock::reset()
@@ -122,7 +120,7 @@ void QuantizerBlock::processBlock(const juce::MidiBuffer& inputMidi,
 
     int rKey = static_cast<int>(std::round(rootKey));
     int sType = static_cast<int>(std::round(scaleType));
-    bool snapUpward = (static_cast<int>(std::round(snapDirection)) == 1);
+    const auto direction = static_cast<ScaleTheory::SnapDirection>(static_cast<int>(std::round(snapDirection)));
 
     for (const auto metadata : inputMidi)
     {
@@ -139,7 +137,7 @@ void QuantizerBlock::processBlock(const juce::MidiBuffer& inputMidi,
             // Pitch quantization
             if (scaleSnapActive > 0.5f)
             {
-                int quantized = ScaleTheory::quantizeToScale(note, rKey, sType, snapUpward);
+                int quantized = ScaleTheory::quantizeToScale(note, rKey, sType, direction);
                 if (rng.nextBool(snapStrength))
                     finalNote = quantized;
             }

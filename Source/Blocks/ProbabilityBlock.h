@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Common/MidiBlock.h"
-#include <unordered_set>
+#include "../Common/FixedContainers.h"
 
 namespace MidiFlux
 {
@@ -24,6 +24,8 @@ public:
                       juce::MidiBuffer& outputMidi,
                       const BlockContext& ctx) override;
 
+    void seedRandom(uint64_t seed) override { rng.setSeed(seed); }
+
     int getNumParameters() const override;
     const ParameterDefinition& getParameterDef(int index) const override;
     float getParameterValue(int index) const override;
@@ -41,7 +43,18 @@ private:
 
     FastRandom rng;
     int noteCounter = 0;
-    std::unordered_set<int> passedNotes; // Key: (channel << 8) | noteNumber
+    HeldNoteMap<bool> passedNotes; // Key: (channel << 8) | noteNumber
+
+    // Ghost notes start shortly after the note they accompany, which can be in a later buffer
+    struct GhostEvent
+    {
+        int samplesUntil;
+        int channel;
+        int note;
+        uint8_t velocity; // 0 ends the note
+    };
+    FixedVector<GhostEvent, 256> pendingGhosts;
+    void playPendingGhosts(juce::MidiBuffer& outputMidi, int numSamples);
 };
 
 } // namespace MidiFlux

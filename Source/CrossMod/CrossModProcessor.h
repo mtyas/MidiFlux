@@ -3,12 +3,15 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "DSP/CrossModEngine.h"
+#include "DSP/Arpeggiator.h"
 #include "Parameters/ParameterIDs.h"
+#include "Parameters/RawParams.h"
 #include "Presets/FactoryPresets.h"
 #include "Presets/PresetManager.h"
 #include "MIDI/MidiLearnManager.h"
+#include "UI/ABCompare.h"
 
-class CrossModProcessor : public juce::AudioProcessor
+class CrossModProcessor : public juce::AudioProcessor, public juce::VST3ClientExtensions, private juce::ValueTree::Listener
 {
 public:
     CrossModProcessor();
@@ -24,12 +27,19 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
+    // The input is a sidechain, not something the synth plays through
+    bool getPluginHasMainInput() const override { return false; }
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return this; }
+
+    /** How loud the audio input is as a modulation source, 0 to 1 */
+    float getInputLevel() const noexcept { return inputLevel.load(std::memory_order_relaxed); }
+
     const juce::String getName() const override { return "CrossMod"; }
 
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override;
 
     int getNumPrograms() override;
     int getCurrentProgram() override;
@@ -44,8 +54,15 @@ public:
     CrossModEngine& getEngine() { return engine; }
     juce::MidiKeyboardState& getKeyboardState() { return keyboardState; }
     juce::UndoManager& getUndoManager() { return undoManager; }
+    ABCompare& getABCompare() { return abCompare; }
     PresetManager& getPresetManager() { return presetManager; }
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
+
+    /** The drawn wave of an oscillator (0 or 1). Saved with projects and presets, and undoable */
+    WaveFrames getDrawnWave(int oscillator) const;
+    void setDrawnWave(int oscillator, const WaveFrames& wave);
+    /** Hear a wave while it is being drawn, without storing it */
+    void previewDrawnWave(int oscillator, const WaveFrames& wave);
 
     void loadPreset(int presetIndex);
     int getNumFactoryPresets() const;
@@ -57,8 +74,39 @@ public:
 private:
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
+    CrossModRawParams raw { apvts };
+
+    struct ModSlotParams
+    {
+        std::atomic<float>* source = nullptr;
+        std::atomic<float>* destination = nullptr;
+        std::atomic<float>* amount = nullptr;
+        std::atomic<float>* curve = nullptr;
+    };
+    std::array<ModSlotParams, (size_t) CrossModIDs::NUM_MOD_SLOTS> modSlots;
+
+    void handleMidiMessage(const juce::MidiMessage& msg);
+    void renderRange(juce::AudioBuffer<float>& buffer, int start, int end);
+    void renderPart(juce::AudioBuffer<float>& buffer);
+
+    Arpeggiator arpeggiator;
+    bool arpActive = false, seqFollowsHost = false;
+    std::array<std::atomic<float>*, 16> seqSteps {};
+    std::atomic<float> inputLevel { 0.0f };
+    void updateClocks(double bpm, bool playing, double quarterNotes);
+    void playArpeggiator();
+    void startNote(int note, float velocity, int channel);
+
+    static juce::Identifier getWaveProperty(int oscillator) { return oscillator == 0 ? "osc1Wave" : "osc2Wave"; }
+    void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property) override;
+    void valueTreeRedirected(juce::ValueTree&) override;
+    void loadDrawnWave(int oscillator);
+    std::array<juce::String, 2> loadedWaves;
+    juce::CriticalSection waveLock;
+
     PresetManager presetManager;
     MidiLearnManager midiLearnManager;
+    ABCompare abCompare { *this, { "MidiMappings" } };
     juce::MidiKeyboardState keyboardState;
     CrossModEngine engine;
     std::vector<PresetData> factoryPresets;

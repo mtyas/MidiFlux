@@ -112,6 +112,27 @@ HeaderComponent::HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& 
     };
     addAndMakeVisible(randomAllBtn);
 
+    // Repeatable randomness
+    lockBtn.setClickingTogglesState(true);
+    lockBtn.setToggleState(chainProcessor.isRandomLocked(), juce::dontSendNotification);
+    lockBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    lockBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff0e7490));
+    lockBtn.setTooltip("Lock the random choices: each bar of the song sounds the same every time you play it.\nTurn it off and on again for another variation");
+    lockBtn.onClick = [this]() {
+        chainProcessor.setRandomLocked(lockBtn.getToggleState());
+        if (onStateChanged)
+            onStateChanged();
+    };
+    addAndMakeVisible(lockBtn);
+
+    mpeBtn.setClickingTogglesState(true);
+    mpeBtn.setToggleState(chainProcessor.isMpe(), juce::dontSendNotification);
+    mpeBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    mpeBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff0e7490));
+    mpeBtn.setTooltip("For MPE controllers: every note goes out on a channel of its own,\nwith the bend, pressure and slide of the key it came from");
+    mpeBtn.onClick = [this]() { chainProcessor.setMpe(mpeBtn.getToggleState()); };
+    addAndMakeVisible(mpeBtn);
+
     // Master Bypass button
     bypassBtn.setClickingTogglesState(true);
     bypassBtn.setToggleState(chainProcessor.isMasterBypassed(), juce::dontSendNotification);
@@ -132,10 +153,23 @@ HeaderComponent::HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& 
             onPanicTriggered();
     };
     addAndMakeVisible(panicBtn);
+
+    startTimerHz(15);
+}
+
+void HeaderComponent::timerCallback()
+{
+    if (!rootKeyBox.isPopupActive() && !scaleTypeBox.isPopupActive())
+        syncScaleBoxes();
+    bypassBtn.setToggleState(chainProcessor.isMasterBypassed(), juce::dontSendNotification);
+    lockBtn.setToggleState(chainProcessor.isRandomLocked(), juce::dontSendNotification);
+    mpeBtn.setToggleState(chainProcessor.isMpe(), juce::dontSendNotification);
 }
 
 HeaderComponent::~HeaderComponent()
 {
+    // The processor outlives this window: don't leave it calling into a deleted component
+    undoHistory.onHistoryChanged = nullptr;
 }
 
 void HeaderComponent::updateUndoRedoButtons()
@@ -376,8 +410,8 @@ void HeaderComponent::paint(juce::Graphics& g)
     g.setColour(juce::Colour(0xff21262d));
     g.fillRect(195, 8, 1, (int)bounds.getHeight() - 16);
     g.fillRect(460, 8, 1, (int)bounds.getHeight() - 16);
-    g.fillRect(720, 8, 1, (int)bounds.getHeight() - 16);
-    g.fillRect(845, 8, 1, (int)bounds.getHeight() - 16);
+    g.fillRect(727, 8, 1, (int)bounds.getHeight() - 16);
+    g.fillRect(822, 8, 1, (int)bounds.getHeight() - 16);
 }
 
 void HeaderComponent::resized()
@@ -416,25 +450,31 @@ void HeaderComponent::resized()
     nextPresetBtn.setBounds(x, y, 22, h);
 
     // Save & Load Preset Buttons
-    x = 730;
-    savePresetBtn.setBounds(x, y, 52, h);
-    x += 56;
-    loadPresetBtn.setBounds(x, y, 52, h);
+    x = 729;
+    savePresetBtn.setBounds(x, y, 44, h);
+    x += 47;
+    loadPresetBtn.setBounds(x, y, 44, h);
 
     // Right Action Buttons
-    int right = getWidth() - 12;
-
-    right -= 66;
-    panicBtn.setBounds(right, y, 66, h);
+    int right = getWidth() - 8;
 
     right -= 62;
-    bypassBtn.setBounds(right, y, 58, h);
+    panicBtn.setBounds(right, y, 62, h);
 
-    right -= 44;
-    randomAllBtn.setBounds(right, y, 40, h);
+    right -= 60;
+    bypassBtn.setBounds(right, y, 56, h);
 
-    right -= 46;
-    kbdToggleBtn.setBounds(right, y, 42, h);
+    right -= 42;
+    randomAllBtn.setBounds(right, y, 38, h);
+
+    right -= 42;
+    lockBtn.setBounds(right, y, 39, h);
+
+    right -= 40;
+    mpeBtn.setBounds(right, y, 37, h);
+
+    right -= 41;
+    kbdToggleBtn.setBounds(right, y, 38, h);
 }
 
 } // namespace MidiFlux

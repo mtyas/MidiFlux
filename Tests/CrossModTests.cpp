@@ -2,6 +2,9 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <iostream>
 #include <cassert>
+#include "../Source/CrossMod/UI/EnvelopeGraph.h"
+#include "ABCompareTest.h"
+#include "PresetBoxTest.h"
 #include <cmath>
 
 #include "../Source/CrossMod/DSP/CrossModVoice.h"
@@ -11,6 +14,8 @@
 #include "../Source/CrossMod/Presets/FactoryPresets.h"
 #include "../Source/CrossMod/Presets/PresetManager.h"
 #include "../Source/CrossMod/MIDI/MidiLearnManager.h"
+#include "../Source/CrossMod/CrossModProcessor.h"
+#include "../Source/CrossMod/UI/CrossModKnob.h"
 
 static int g_testFailures = 0;
 
@@ -983,6 +988,17 @@ void testMidiLearn()
     TEST_ASSERT(mlmRestored.getMappingForParam("crossMod1to2", restCC2, restCh2) && restCC2 == 71,
                 "Restored manager has crossMod1to2 mapped to CC 71");
 
+    // Older versions could save an outdated copy of the map before the current one
+    juce::XmlElement twice("State");
+    MidiLearnManager outdated;
+    outdated.setMapping("filterCutoff", 20, 0);
+    outdated.saveToXml(twice);
+    mlm.saveToXml(twice);
+    MidiLearnManager fromOldProject;
+    fromOldProject.loadFromXml(twice);
+    TEST_ASSERT(fromOldProject.getMappingForParam("filterCutoff", restCC1, restCh1) && restCC1 == 74,
+                "A project with an outdated copy of the map loads the current one");
+
     // 6. Unassign and Clear
     mlm.removeMappingForParam("filterCutoff");
     TEST_ASSERT(!mlm.getMappingForParam("filterCutoff", cc, ch), "removeMappingForParam unmaps filterCutoff");
@@ -1317,8 +1333,597 @@ void testAudioRateFilterModulationStability()
     TEST_ASSERT(block.getMagnitude(0, 0, 512) > 0.01f, "Engine cleanly sounds new notes after stress recovery");
 }
 
+void testSustainPedalAndRepeatability()
+{
+    std::cout << "\n=== Testing Sustain Pedal, Note-Start Settings & Repeatable Renders ===\n";
+
+    const auto render = [](CrossModEngine& engine, juce::AudioBuffer<float>& buf, VoiceMode mode, float delayMix = 0.0f)
+    {
+        buf.clear();
+        engine.processBlock(buf, mode, CrossModMode::FM, 0.0f, 0.0f, 0.0f,
+                            OscWaveform::Saw, 0, 0.0f, 0.8f, OscWaveform::Square, 0, 5.0f, 0.5f,
+                            OscWaveform::Square, SubOscOctave::OctaveMinus1, 0.2f, 0.2f, 0.1f,
+                            2000.0f, 0.3f, FilterType::Lowpass24, 0.2f, 0.5f, 0.3f,
+                            0.001f, 0.1f, 0.8f, 0.01f, 0.01f, 0.2f, 0.5f, 0.1f, 0.01f, 0.2f, 0.5f, 0.1f,
+                            5.0f, LFOShape::SampleAndHold, false, 6, true, 1.0f, LFOShape::Sine, false, 6, false,
+                            0.7f, 0.0f, 0.5f, 0.2f, FxOrder::Mod_Dly_Rvb,
+                            ModFxType::Chorus, 0.5f, 0.5f, 0.0f, 0.0f,
+                            DelayFxType::Digital, 0.1f, 0.5f, 0.8f, delayMix, false, 6,
+                            ReverbFxType::Hall, 1.0f, 0.5f, 0.5f, 0.0f);
+        return buf.getMagnitude(0, buf.getNumSamples());
+    };
+
+    for (auto mode : { VoiceMode::PolyMultiMono, VoiceMode::Mono, VoiceMode::MonoUnison })
+    {
+        auto engine = std::make_unique<CrossModEngine>();
+        engine->prepare(44100.0, 512);
+        juce::AudioBuffer<float> buf(2, 512);
+
+        // The very first note, straight after loading in any voice mode, must sound
+        engine->setNoteStartParameters(mode, 0.0f, 0.0f, true, false);
+        engine->setSustainPedal(true);
+        engine->noteOn(60, 0.9f);
+        TEST_ASSERT(render(*engine, buf, mode) > 0.01f, "First note after loading sounds");
+
+        engine->noteOff(60);
+        for (int i = 0; i < 40; ++i) render(*engine, buf, mode);
+        TEST_ASSERT(render(*engine, buf, mode) > 0.01f, "Sustain pedal holds a released note");
+
+        engine->setSustainPedal(false);
+        for (int i = 0; i < 40; ++i) render(*engine, buf, mode);
+        TEST_ASSERT(render(*engine, buf, mode) < 0.001f, "Lifting the pedal releases it");
+    }
+
+    // Two engines given the same notes must sound identical, random modulation included
+    const auto bounce = [&]
+    {
+        auto engine = std::make_unique<CrossModEngine>();
+        engine->prepare(44100.0, 4096);
+        engine->setModMatrixSlot(0, ModSource::RandomSH, ModDestination::FilterCutoff, 0.5f);
+        engine->setModMatrixSlot(1, ModSource::LFO1, ModDestination::Osc1Pitch, 0.3f);
+        engine->noteOn(48, 0.9f);
+        engine->noteOn(55, 0.7f);
+        juce::AudioBuffer<float> buf(2, 4096);
+        render(*engine, buf, VoiceMode::PolyMultiMono);
+        return buf;
+    };
+    const auto first = bounce(), second = bounce();
+    float difference = 0.0f;
+    for (int i = 0; i < first.getNumSamples(); ++i)
+        difference = std::max(difference, std::abs(first.getSample(0, i) - second.getSample(0, i)));
+    TEST_ASSERT(difference == 0.0f, "Same notes give an identical render");
+
+    // Turning the delay back on after a long pause must not replay old echoes
+    auto engine = std::make_unique<CrossModEngine>();
+    engine->prepare(44100.0, 512);
+    juce::AudioBuffer<float> buf(2, 512);
+    engine->noteOn(60, 1.0f);
+    for (int i = 0; i < 20; ++i) render(*engine, buf, VoiceMode::PolyMultiMono, 0.5f);
+    engine->noteOff(60);
+    for (int i = 0; i < 300; ++i) render(*engine, buf, VoiceMode::PolyMultiMono, 0.0f);
+    float replayed = 0.0f;
+    for (int i = 0; i < 60; ++i) replayed = std::max(replayed, render(*engine, buf, VoiceMode::PolyMultiMono, 0.5f));
+    TEST_ASSERT(replayed < 0.0001f, "No old echoes when the delay is turned back on");
+}
+
+void testDrawnWaves()
+{
+    std::cout << "\n--- Testing Drawn Waves ---" << std::endl;
+    const WaveTable table(WaveFrames::getDefault());
+    TEST_ASSERT(table.getNumFrames() == 4, "Default wave has four frames");
+
+    float sineError = 0.0f;
+    for (int i = 0; i < 1000; ++i)
+        sineError = std::max(sineError, std::abs(table.read((float) i * 0.0123f, 0.0f, 0) * 1.0f - std::sin((float) i * 0.0123f) * table.read(1.5707963f, 0.0f, 0)));
+    TEST_ASSERT(sineError < 0.002f, "The sine frame reads back as a sine");
+
+    // No harmonic above half the sample rate at any pitch
+    bool bandlimited = true;
+    for (float cycles = 0.0002f; cycles < 0.49f; cycles *= 1.07f)
+    {
+        const int harmonics = 1024 >> WaveTable::getLevel(cycles);
+        bandlimited = bandlimited && (harmonics * cycles <= 0.5f || harmonics == 1);
+        bandlimited = bandlimited && (harmonics == 1024 || harmonics * cycles >= 0.124f); // and not duller than needed
+    }
+    TEST_ASSERT(bandlimited, "High notes use a bandwidth that does not alias");
+
+    const auto original = WaveFrames::getDefault();
+    const auto copy = WaveFrames::fromText(original.toText());
+    float difference = copy.frames.size() == original.frames.size() ? 0.0f : 1.0f;
+    for (size_t f = 0; f < copy.frames.size(); ++f)
+        for (size_t i = 0; i < (size_t) WaveFrames::size; ++i)
+            difference = std::max(difference, std::abs(copy.frames[f][i] - original.frames[f][i]));
+    TEST_ASSERT(difference < 1.0e-4f, "Waves survive saving");
+    TEST_ASSERT(WaveFrames::fromText("rubbish").frames.empty() && WaveFrames::fromText({}).frames.empty(), "Damaged saved waves are refused");
+
+    TEST_ASSERT(WaveFrames::fromSamples(std::vector<float>(600, 0.5f)).frames.size() == 1, "A short file is one cycle");
+    TEST_ASSERT(WaveFrames::fromSamples(std::vector<float>(2048 * 5, 0.5f)).frames.size() == 5, "A long file is a wavetable");
+    TEST_ASSERT(WaveFrames::fromSamples(std::vector<float>(2048 * 256, 0.5f)).frames.size() == 64, "Large wavetables are thinned to 64 frames");
+}
+
+static float setAndGet(CrossModProcessor& p, const juce::ParameterID& id, float value)
+{
+    auto* parameter = p.getAPVTS().getParameter(id.getParamID());
+    parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+    return p.getAPVTS().getRawParameterValue(id.getParamID())->load();
+}
+
+/** Plays MIDI from the first sample and returns the left channel */
+static std::vector<float> renderNotes(CrossModProcessor& p, const std::vector<juce::MidiMessage>& start, int blocks, int skip = 0)
+{
+    std::vector<float> result;
+    juce::AudioBuffer<float> buffer(2, 256);
+    for (int b = 0; b < blocks; ++b)
+    {
+        juce::MidiBuffer midi;
+        if (b == 0)
+            for (const auto& m : start) midi.addEvent(m, 0);
+        p.processBlock(buffer, midi);
+        if (b >= skip)
+            result.insert(result.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 256);
+    }
+    return result;
+}
+
+static double amountAt(const std::vector<float>& x, double frequency)
+{
+    double re = 0.0, im = 0.0;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double window = 0.5 - 0.5 * std::cos(6.283185307179586 * (double) i / (double) x.size());
+        re += window * x[i] * std::cos(6.283185307179586 * frequency * (double) i / 48000.0);
+        im += window * x[i] * std::sin(6.283185307179586 * frequency * (double) i / 48000.0);
+    }
+    return std::sqrt(re * re + im * im) / (double) x.size();
+}
+
+static void makePlainSine(CrossModProcessor& p)
+{
+    p.setPlayConfigDetails(0, 2, 48000.0, 256);
+    p.prepareToPlay(48000.0, 256);
+    for (auto* parameter : p.getParameters())
+        parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    setAndGet(p, CrossModIDs::osc1Waveform, 0.0f);
+    setAndGet(p, CrossModIDs::osc2Level, 0.0f);
+    setAndGet(p, CrossModIDs::subOscLevel, 0.0f);
+    setAndGet(p, CrossModIDs::crossMod1to2, 0.0f);
+    setAndGet(p, CrossModIDs::crossMod2to1, 0.0f);
+    setAndGet(p, CrossModIDs::voiceCrossMod, 0.0f);
+    setAndGet(p, CrossModIDs::filterCutoff, 20000.0f);
+    setAndGet(p, CrossModIDs::filterEnvAmt, 0.0f);
+    setAndGet(p, CrossModIDs::ampSustain, 1.0f);
+    setAndGet(p, CrossModIDs::vcaSaturation, 0.0f);
+    setAndGet(p, CrossModIDs::stereoWidth, 0.0f);
+}
+
+void testDrawnWavesInPlugin()
+{
+    std::cout << "\n--- Testing Drawn Waves, Matrix, MPE and Tuning in the Plugin ---" << std::endl;
+    CrossModProcessor p;
+    makePlainSine(p);
+    using M = juce::MidiMessage;
+    const M on = M::noteOn(1, 69, 1.0f), off = M::noteOff(1, 69);
+
+    // A drawn wave with only the 3rd harmonic
+    WaveFrames wave;
+    wave.frames.resize(1);
+    for (int i = 0; i < WaveFrames::size; ++i)
+        wave.frames[0][(size_t) i] = std::sin(6.2831853f * 3.0f * (float) i / (float) WaveFrames::size);
+    p.setDrawnWave(0, wave);
+    auto plain = renderNotes(p, { on }, 80, 20);
+    TEST_ASSERT(amountAt(plain, 440.0) > 20.0 * amountAt(plain, 1320.0), "The normal wave plays until the drawn one is switched on");
+    renderNotes(p, { off }, 300);
+    setAndGet(p, CrossModIDs::osc1Drawn, 1.0f);
+    auto drawn = renderNotes(p, { on }, 80, 20);
+    TEST_ASSERT(amountAt(drawn, 1320.0) > 20.0 * amountAt(drawn, 440.0), "The drawn wave is what is heard");
+    renderNotes(p, { off }, 300);
+
+    // Saved with the project, and undoable
+    juce::MemoryBlock saved;
+    p.getStateInformation(saved);
+    p.getUndoManager().beginNewTransaction();
+    p.setDrawnWave(0, WaveFrames::getDefault());
+    p.getUndoManager().undo();
+    TEST_ASSERT(p.getDrawnWave(0).frames.size() == 1, "Drawing can be undone");
+    {
+        CrossModProcessor second;
+        second.prepareToPlay(48000.0, 256);
+        second.setStateInformation(saved.getData(), (int) saved.getSize());
+        const auto again = renderNotes(second, { on }, 80, 20);
+        TEST_ASSERT(amountAt(again, 1320.0) > 20.0 * amountAt(again, 440.0), "A reopened project plays the drawn wave");
+    }
+
+    // Matrix: a dragged source fills the next free slot, also beyond the old eight
+    setAndGet(p, CrossModIDs::osc1Drawn, 0.0f);
+    for (int i = 0; i < 8; ++i)
+    {
+        setAndGet(p, CrossModIDs::modSlotSource(i), (float) ModSource::LFO1);
+        setAndGet(p, CrossModIDs::modSlotDest(i), (float) ModDestination::VCAPan);
+    }
+    TEST_ASSERT(addModRoute(p.getAPVTS(), ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The ninth route gets slot 9");
+    TEST_ASSERT(addModRoute(p.getAPVTS(), ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The same route is not added twice");
+    setAndGet(p, CrossModIDs::modSlotAmount(8), 0.5f); // 12 semitones at full wheel
+    auto wheel = renderNotes(p, { M::controllerEvent(1, 1, 127), on }, 80, 20);
+    TEST_ASSERT(amountAt(wheel, 880.0) > 20.0 * amountAt(wheel, 440.0), "Slot 9 modulates");
+    renderNotes(p, { off, M::controllerEvent(1, 1, 0) }, 300);
+    TEST_ASSERT(ParameterFactory::getModDestinationFor("filterCutoff") == ModDestination::FilterCutoff
+                    && ParameterFactory::getModDestinationFor("ampAttack") == ModDestination::None, "Knobs know their matrix destination");
+
+    ModMatrixSlot slot;
+    slot.curve = ModCurve::Exponential;
+    TEST_ASSERT(slot.shape(-0.5f) == -0.25f, "The exponential curve keeps the sign");
+    bool curvesMeet = true;
+    for (int c = 0; c < 5; ++c)
+    {
+        slot.curve = static_cast<ModCurve>(c);
+        curvesMeet = curvesMeet && slot.shape(0.0f) == 0.0f && std::abs(slot.shape(1.0f) - 1.0f) < 1.0e-6f && std::abs(slot.shape(-1.0f) + 1.0f) < 1.0e-6f;
+    }
+    TEST_ASSERT(curvesMeet, "All curves reach the same ends");
+
+    // MPE: a bend on one channel moves only that key
+    setAndGet(p, CrossModIDs::mpeOn, 1.0f);
+    setAndGet(p, CrossModIDs::mpeBendRange, 12.0f);
+    auto mpe = renderNotes(p, { M::pitchWheel(3, 16383), M::noteOn(2, 57, 1.0f), M::noteOn(3, 69, 1.0f) }, 80, 20);
+    TEST_ASSERT(amountAt(mpe, 220.0) > 0.01 && amountAt(mpe, 880.0) > 0.01 && amountAt(mpe, 440.0) < 0.1 * amountAt(mpe, 880.0), "MPE bends one key alone");
+    // Its channel is reused while it fades: the old key must not move
+    setAndGet(p, CrossModIDs::ampRelease, 2.0f);
+    auto reused = renderNotes(p, { M::noteOff(3, 69), M::pitchWheel(3, 8192), M::noteOn(3, 71, 1.0f) }, 60);
+    TEST_ASSERT(amountAt(reused, 880.0) > 5.0 * amountAt(reused, 440.0), "A fading key keeps its bend");
+    renderNotes(p, { M::noteOff(2, 57), M::noteOff(3, 71) }, 10);
+    setAndGet(p, CrossModIDs::mpeOn, 0.0f);
+    setAndGet(p, CrossModIDs::ampRelease, 0.05f);
+    renderNotes(p, { M::allNotesOff(1) }, 2500);
+
+    // Tuning, saved with the project
+    auto& tuning = p.getEngine().getTuning();
+    TEST_ASSERT(tuning.setScale("Quarter tones\n24\n" + NoteTuning::getEqualScale(24).fromFirstOccurrenceOf("\n24\n", false, false), "24").isEmpty(), "A Scala scale loads");
+    auto quarter = renderNotes(p, { M::noteOn(1, 71, 1.0f) }, 80, 20); // two quarter tones above A
+    TEST_ASSERT(amountAt(quarter, 466.164) > 10.0 * amountAt(quarter, 493.883), "Notes follow the scale");
+    p.getStateInformation(saved);
+    CrossModProcessor third;
+    third.setStateInformation(saved.getData(), (int) saved.getSize());
+    TEST_ASSERT(third.getEngine().getTuning().getName() == "24", "The tuning is saved with the project");
+}
+
+void testFilterModels()
+{
+    std::cout << "\n--- Testing Filter Models ---" << std::endl;
+    // Level of a sine after the filter, in dB against what went in
+    const auto gain = [](FilterModel model, FilterType type, float cutoff, float resonance, double hz)
+    {
+        VintageFilter filter;
+        filter.setSampleRate(48000.0);
+        filter.setModel(model);
+        double in = 0.0, out = 0.0;
+        for (int i = 0; i < 24000; ++i)
+        {
+            const float x = 0.05f * (float) std::sin(6.283185307179586 * hz * i / 48000.0);
+            filter.setParameters(cutoff, resonance, type, 0.0f);
+            const float y = filter.processSample(x);
+            if (i >= 12000) { in += x * x; out += y * y; }
+        }
+        return 10.0 * std::log10(out / in + 1.0e-12);
+    };
+    const auto ladder = [&](FilterType type, double hz) { return gain(FilterModel::Ladder, type, 1000.0f, 0.0f, hz); };
+    std::cout << "Ladder LP24 100/4000/8000 Hz: " << ladder(FilterType::Lowpass24, 100.0) << " " << ladder(FilterType::Lowpass24, 4000.0) << " " << ladder(FilterType::Lowpass24, 8000.0) << std::endl;
+    TEST_ASSERT(std::abs(ladder(FilterType::Lowpass24, 100.0)) < 1.0, "The ladder passes lows");
+    TEST_ASSERT(ladder(FilterType::Lowpass24, 4000.0) < -40.0, "Four poles two octaves up");
+    TEST_ASSERT(ladder(FilterType::Lowpass12, 4000.0) > -30.0 && ladder(FilterType::Lowpass12, 4000.0) < -18.0, "Two poles two octaves up");
+    TEST_ASSERT(ladder(FilterType::Highpass12, 100.0) < -30.0 && std::abs(ladder(FilterType::Highpass12, 10000.0)) < 1.5, "The ladder's high-pass");
+    TEST_ASSERT(ladder(FilterType::Bandpass12, 1000.0) > ladder(FilterType::Bandpass12, 100.0) + 10.0
+                    && ladder(FilterType::Bandpass12, 1000.0) > ladder(FilterType::Bandpass12, 10000.0) + 10.0, "The ladder's band-pass");
+    TEST_ASSERT(gain(FilterModel::Ladder, FilterType::Lowpass24, 1000.0f, 0.9f, 1000.0) > gain(FilterModel::Ladder, FilterType::Lowpass24, 1000.0f, 0.0f, 1000.0) + 15.0, "Resonance peaks at the cutoff");
+
+    TEST_ASSERT(gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, 1000.0) < -28.0
+                    && std::abs(gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, 100.0)) < 1.0
+                    && std::abs(gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, 10000.0)) < 1.5, "The notch removes only its frequency");
+
+    std::cout << "Notch 100/1000/10000 Hz: ";
+    for (const double hz : { 100.0, 1000.0, 10000.0 }) std::cout << gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, hz) << " ";
+    std::cout << std::endl;
+    const auto comb = [&](FilterType type, double hz) { return gain(FilterModel::Comb, type, 480.0f, 0.8f, hz); };
+    TEST_ASSERT(comb(FilterType::Bandpass12, 480.0) > comb(FilterType::Bandpass12, 720.0) + 12.0
+                    && comb(FilterType::Bandpass12, 960.0) > comb(FilterType::Bandpass12, 720.0) + 12.0, "The comb rings at its pitch and overtones");
+    TEST_ASSERT(comb(FilterType::Highpass12, 240.0) > comb(FilterType::Highpass12, 480.0) + 12.0, "Inverted, it rings an octave lower on odd harmonics");
+
+    const auto vowel = [&](float cutoff, double hz) { return gain(FilterModel::Vowel, FilterType::Lowpass24, cutoff, 0.5f, hz); };
+    TEST_ASSERT(vowel(100.0f, 325.0) > vowel(100.0f, 1600.0) + 10.0, "U is dark");
+    TEST_ASSERT(vowel(8000.0f, 2100.0) > vowel(100.0f, 2100.0) + 8.0, "I has its bright second formant");
+
+    // Every model stays tame while everything moves at audio rate
+    ModRandom random;
+    for (int model = 0; model < 5; ++model)
+        for (const double rate : { 44100.0, 192000.0 })
+        {
+            VintageFilter filter;
+            filter.setSampleRate(rate);
+            filter.setModel(static_cast<FilterModel>(model));
+            float loudest = 0.0f;
+            bool finite = true;
+            for (int i = 0; i < 100000; ++i)
+            {
+                filter.setParameters(1000.0f * std::exp2(5.0f * random.nextBipolar()), 0.5f + 0.5f * random.nextBipolar(),
+                                     static_cast<FilterType>((i / 5000) % 4), 1.0f);
+                const float y = filter.processSample(random.nextBipolar() * 2.0f);
+                finite = finite && std::isfinite(y);
+                loudest = std::max(loudest, std::abs(y));
+            }
+            TEST_ASSERT(finite && loudest < 12.0f, "Model " << model << " is stable at " << rate << " Hz (peak " << loudest << ")");
+        }
+}
+
+void testUnisonAndSteps()
+{
+    std::cout << "\n--- Testing Unison and Step Modulator ---" << std::endl;
+    using M = juce::MidiMessage;
+    CrossModProcessor p;
+    makePlainSine(p);
+    setAndGet(p, CrossModIDs::voiceMode, (float) VoiceMode::PolyMultiMono);
+    const auto voices = [&]() { int n = 0; for (auto m = p.getEngine().getActiveVoiceMask(); m != 0; m &= m - 1) ++n; return n; };
+
+    const auto single = renderNotes(p, { M::noteOn(1, 69, 1.0f) }, 100, 20);
+    TEST_ASSERT(voices() == 1, "One voice per note to begin with");
+    renderNotes(p, { M::noteOff(1, 69) }, 400);
+    setAndGet(p, CrossModIDs::unisonVoices, 3.0f);
+    setAndGet(p, CrossModIDs::unisonDetune, 100.0f);
+    setAndGet(p, CrossModIDs::unisonWidth, 0.0f);
+    const auto three = renderNotes(p, { M::noteOn(1, 69, 1.0f) }, 100, 20);
+    TEST_ASSERT(voices() == 3, "Three voices for one note");
+    const double centre = amountAt(three, 440.0), low = amountAt(three, 415.305), high = amountAt(three, 466.164);
+    TEST_ASSERT(std::abs(low / centre - 1.0) < 0.1 && std::abs(high / centre - 1.0) < 0.1, "A voice a semitone below, one above, one in the middle");
+    TEST_ASSERT(std::abs(centre / amountAt(single, 440.0) - 0.577) < 0.03, "The loudness is evened out");
+    renderNotes(p, { M::noteOff(1, 69) }, 400);
+    TEST_ASSERT(voices() == 0, "All of them end with the key");
+    renderNotes(p, { M::noteOn(1, 60, 1.0f), M::noteOn(1, 64, 1.0f), M::noteOn(1, 67, 1.0f), M::noteOn(1, 71, 1.0f), M::noteOn(1, 74, 1.0f), M::noteOn(1, 77, 1.0f) }, 10);
+    TEST_ASSERT(voices() == 16, "Voices are shared when there are more than 16");
+    renderNotes(p, { M::allNotesOff(1) }, 400);
+    TEST_ASSERT(voices() == 0, "and none hangs");
+    setAndGet(p, CrossModIDs::unisonVoices, 1.0f);
+
+    // Two steps, one octave apart, a quarter note each at 120 BPM
+    setAndGet(p, CrossModIDs::seqDest, (float) ModDestination::Osc1Pitch);
+    setAndGet(p, CrossModIDs::seqAmount, 0.5f);
+    setAndGet(p, CrossModIDs::seqRate, 8.0f);
+    setAndGet(p, CrossModIDs::seqLength, 2.0f);
+    setAndGet(p, CrossModIDs::seqStep(1), 1.0f);
+    const auto steps = renderNotes(p, { M::noteOn(1, 57, 1.0f) }, 375); // 96000 samples: four steps
+    const auto part = [&](int step) { return std::vector<float>(steps.begin() + step * 24000 + 2000, steps.begin() + (step + 1) * 24000 - 1000); };
+    TEST_ASSERT(amountAt(part(0), 220.0) > 20.0 * amountAt(part(0), 440.0) && amountAt(part(1), 440.0) > 20.0 * amountAt(part(1), 220.0)
+                    && amountAt(part(2), 220.0) > 20.0 * amountAt(part(2), 440.0), "The steps move the pitch in time, and start with the note");
+    renderNotes(p, { M::noteOff(1, 57) }, 400);
+
+    // Projects and presets from before these features open with their defaults, whatever is set now
+    setAndGet(p, CrossModIDs::arpOn, 1.0f);
+    setAndGet(p, CrossModIDs::filterModel, 3.0f);
+    auto old = p.getAPVTS().copyState();
+    for (int i = old.getNumChildren(); --i >= 0;)
+    {
+        const auto id = old.getChild(i)["id"].toString();
+        if (id.startsWith("arp") || id.startsWith("seq") || id.startsWith("unison") || id == "filterModel")
+            old.removeChild(i, nullptr);
+    }
+    juce::MemoryBlock data;
+    juce::AudioProcessor::copyXmlToBinary(*old.createXml(), data);
+    p.setStateInformation(data.getData(), (int) data.getSize());
+    const auto value = [&](const juce::ParameterID& id) { return p.getAPVTS().getRawParameterValue(id.getParamID())->load(); };
+    TEST_ASSERT(value(CrossModIDs::arpOn) == 0.0f && value(CrossModIDs::filterModel) == 0.0f && value(CrossModIDs::seqDest) == 0.0f, "Old projects open with the new features off");
+}
+
+struct TestPlayHead : juce::AudioPlayHead
+{
+    double beats = 0.0;
+    bool playing = false;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setBpm(120.0);
+        info.setIsPlaying(playing);
+        info.setPpqPosition(beats);
+        return info;
+    }
+};
+
+void testArpeggiator()
+{
+    std::cout << "\n--- Testing Arpeggiator ---" << std::endl;
+    // The pattern alone
+    const auto pattern = [](Arpeggiator::Mode mode, int octaves, int steps, std::initializer_list<int> keys)
+    {
+        Arpeggiator arp;
+        arp.configure(mode, octaves, 0.5f);
+        arp.setClock(1000.0, false, 0.0);
+        for (int k : keys) arp.noteOn(k, 1.0f, 0);
+        juce::String text;
+        bool ended = true;
+        for (int i = 0; i < steps; ++i)
+        {
+            for (const auto& n : arp.takeStarting()) text << n.number << " ";
+            arp.advance(arp.samplesUntilEvent());
+            ended = ended && arp.takeEnding().count > 0;
+            arp.advance(arp.samplesUntilEvent());
+        }
+        return ended ? text.trim() : juce::String("hanging note");
+    };
+    TEST_ASSERT(pattern(Arpeggiator::Up, 1, 4, { 67, 60, 64 }) == "60 64 67 60", "Up");
+    TEST_ASSERT(pattern(Arpeggiator::Down, 1, 4, { 67, 60, 64 }) == "67 64 60 67", "Down");
+    TEST_ASSERT(pattern(Arpeggiator::UpDown, 1, 6, { 67, 60, 64 }) == "60 64 67 64 60 64", "Up and down, ends not doubled");
+    TEST_ASSERT(pattern(Arpeggiator::AsPlayed, 1, 4, { 67, 60, 64 }) == "67 60 64 67", "As played");
+    TEST_ASSERT(pattern(Arpeggiator::Up, 2, 5, { 60, 64 }) == "60 64 72 76 60", "Two octaves");
+    TEST_ASSERT(pattern(Arpeggiator::Chord, 2, 3, { 60, 64 }) == "60 64 72 76 60 64", "Chord");
+    TEST_ASSERT(pattern(Arpeggiator::UpDown, 1, 3, { 60 }) == "60 60 60", "One key");
+
+    // In the plugin, with the host playing: steps on the grid whatever the buffer size
+    using M = juce::MidiMessage;
+    for (const int block : { 64, 333, 1024 })
+    {
+        CrossModProcessor p;
+        makePlainSine(p);
+        setAndGet(p, CrossModIDs::arpOn, 1.0f);
+        setAndGet(p, CrossModIDs::arpRate, 5.0f); // eighths: 12000 samples
+        setAndGet(p, CrossModIDs::arpGate, 0.3f);
+        setAndGet(p, CrossModIDs::ampAttack, 0.001f);
+        setAndGet(p, CrossModIDs::ampRelease, 0.005f);
+        TestPlayHead head;
+        head.playing = true;
+        p.setPlayHead(&head);
+        std::vector<float> all;
+        for (int at = 0; at < 100000; at += block)
+        {
+            juce::AudioBuffer<float> buffer(2, block);
+            juce::MidiBuffer midi;
+            if (at <= 5000 && at + block > 5000)
+            {
+                midi.addEvent(M::noteOn(1, 69, 1.0f), 5000 - at);
+                midi.addEvent(M::noteOn(1, 81, 1.0f), 5000 - at);
+            }
+            if (at <= 70000 && at + block > 70000)
+            {
+                midi.addEvent(M::noteOff(1, 69), 70000 - at);
+                midi.addEvent(M::noteOff(1, 81), 70000 - at);
+            }
+            head.beats = at / 24000.0;
+            p.processBlock(buffer, midi);
+            all.insert(all.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + block);
+        }
+        std::vector<int> starts;
+        int quiet = 1000;
+        for (int i = 0; i < (int) all.size(); ++i)
+        {
+            if (std::abs(all[(size_t) i]) > 0.002f) { if (quiet > 900) starts.push_back(i); quiet = 0; }
+            else ++quiet;
+        }
+        bool onGrid = starts.size() == 6;
+        const int expected[6] = { 5000, 12000, 24000, 36000, 48000, 60000 };
+        for (size_t i = 0; onGrid && i < starts.size(); ++i)
+            onGrid = std::abs(starts[i] - expected[i]) < 200;
+        TEST_ASSERT(onGrid, "Block size " << block << ": " << starts.size() << " notes, each on its step");
+        const std::vector<float> first(all.begin() + 12500, all.begin() + 17500), second(all.begin() + 24500, all.begin() + 29500);
+        TEST_ASSERT((amountAt(first, 880.0) > 5.0 * amountAt(first, 440.0)) != (amountAt(second, 880.0) > 5.0 * amountAt(second, 440.0)), "The notes take turns");
+        TEST_ASSERT(std::abs(all.back()) < 1.0e-4f, "It stops when the keys are released");
+    }
+
+    // Hold, and switching off while it plays
+    CrossModProcessor p;
+    makePlainSine(p);
+    setAndGet(p, CrossModIDs::arpOn, 1.0f);
+    setAndGet(p, CrossModIDs::arpHold, 1.0f);
+    renderNotes(p, { M::noteOn(1, 60, 1.0f) }, 20);
+    const auto held = renderNotes(p, { M::noteOff(1, 60) }, 400, 300);
+    TEST_ASSERT(amountAt(held, 261.63) > 0.005, "Hold keeps it playing");
+    setAndGet(p, CrossModIDs::arpOn, 0.0f);
+    renderNotes(p, {}, 600);
+    TEST_ASSERT(p.getEngine().getActiveVoiceMask() == 0, "Switching it off leaves no note hanging");
+}
+
+void testAudioIn()
+{
+    std::cout << "Testing Audio Input Modulation..." << std::endl;
+    using M = juce::MidiMessage;
+    CrossModProcessor p;
+    TEST_ASSERT(p.getBusCount(true) == 1 && !p.getBus(true, 0)->isEnabled(), "The audio input is there, and off to begin with");
+    for (const auto& input : { juce::AudioChannelSet::disabled(), juce::AudioChannelSet::mono(), juce::AudioChannelSet::stereo() })
+        TEST_ASSERT(p.checkBusesLayoutSupported({ { input }, { juce::AudioChannelSet::stereo() } }), "Any usual input will do");
+
+    makePlainSine(p);
+    const auto play = [&p](float inputLevel, int inputChannels, int blockSize)
+    {
+        p.setBusesLayout({ { inputChannels == 0 ? juce::AudioChannelSet::disabled() : juce::AudioChannelSet::canonicalChannelSet(inputChannels) }, { juce::AudioChannelSet::stereo() } });
+        p.setRateAndBufferSizeDetails(48000.0, blockSize);
+        p.prepareToPlay(48000.0, blockSize);
+        std::vector<float> out;
+        juce::MidiBuffer midi;
+        midi.addEvent(M::noteOn(1, 69, 1.0f), 0);
+        while (out.size() < 48000)
+        {
+            juce::AudioBuffer<float> buffer(2, blockSize);
+            buffer.clear();
+            for (int c = 0; c < inputChannels; ++c)
+                for (int i = 0; i < blockSize; ++i)
+                    buffer.setSample(c, i, inputLevel * std::sin(0.7f * (float) ((int) out.size() + i)));
+            p.processBlock(buffer, midi);
+            midi.clear();
+            out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + blockSize);
+        }
+        return std::vector<float>(out.end() - 24000, out.end());
+    };
+
+    // The input itself is never heard
+    const auto quiet = play(0.0f, 2, 256);
+    const auto unrouted = play(0.5f, 2, 256);
+    TEST_ASSERT(amountAt(unrouted, 0.7 * 48000.0 / 6.283185307) < 1.0e-5, "The input itself is not heard");
+    TEST_ASSERT(std::abs(amountAt(unrouted, 440.0) / amountAt(quiet, 440.0) - 1.0) < 0.01, "Without a route it does nothing");
+    TEST_ASSERT(p.getInputLevel() > 0.8f, "But its level shows");
+
+    // Down to nothing at full level
+    setAndGet(p, CrossModIDs::modSlotSource(0), (float) (int) ModSource::AudioIn);
+    setAndGet(p, CrossModIDs::modSlotDest(0), (float) (int) ModDestination::VCALevel);
+    setAndGet(p, CrossModIDs::modSlotAmount(0), -1.0f);
+    const double open = amountAt(play(0.0f, 2, 256), 440.0);
+    const double ducked = amountAt(play(0.6f, 2, 256), 440.0);
+    TEST_ASSERT(open > 0.01 && ducked < open * 0.2, "A loud input ducks the synth");
+    TEST_ASSERT(amountAt(play(0.6f, 1, 256), 440.0) < open * 0.2, "So does a mono one");
+    TEST_ASSERT(std::abs(amountAt(play(0.6f, 0, 256), 440.0) / open - 1.0) < 0.01, "Nothing connected leaves it alone");
+    const auto small = play(0.08f, 2, 64), large = play(0.08f, 2, 2048);
+    TEST_ASSERT(amountAt(small, 440.0) < open * 0.95 && amountAt(small, 440.0) > open * 0.1 && std::abs(amountAt(small, 440.0) / amountAt(large, 440.0) - 1.0) < 0.03, "The buffer size makes no difference to a gentle push");
+
+    // Nonsense in the input can't get out
+    const auto wild = play(std::numeric_limits<float>::infinity(), 2, 256);
+    TEST_ASSERT(std::all_of(wild.begin(), wild.end(), [](float x) { return std::isfinite(x) && std::abs(x) < 4.0f; }), "Broken input samples do no harm");
+    const auto after = play(0.0f, 2, 256);
+    TEST_ASSERT(std::abs(amountAt(after, 440.0) / open - 1.0) < 0.01, "And leave nothing behind");
+
+    // Attack and release
+    InputFollower follower;
+    follower.prepare(48000.0, 512);
+    follower.configure(0.0f, 10.0f, 100.0f);
+    std::vector<float> one(480, 1.0f), zero(4800, 0.0f);
+    follower.process(one.data(), nullptr, 480);
+    TEST_ASSERT(std::abs(follower.getLevel() - 0.632f) < 0.01f, "The attack takes as long as it says");
+    for (int i = 0; i < 40; ++i) follower.process(one.data(), nullptr, 480);
+    const float full = follower.getLevel();
+    for (int i = 0; i < 10; ++i) follower.process(zero.data(), nullptr, 480);
+    TEST_ASSERT(full > 0.99f && std::abs(follower.getLevel() - 0.368f) < 0.01f, "So does the release");
+}
+
+static void testEnvelopeGraph()
+{
+    std::cout << "\n--- Envelope graph ---\n";
+    const juce::ScopedJuceInitialiser_GUI init;
+    CrossModProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    EnvelopeGraph graph(p, 0, juce::Colours::white);
+    graph.setBounds(0, 0, 196, 84);
+    const auto value = [&](const juce::ParameterID& id) { return p.getAPVTS().getRawParameterValue(id.getParamID())->load(); };
+    const auto drag = [&](int handle, juce::Point<float> by)
+    {
+        const auto from = graph.getHandle(handle), to = from + by;
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&](juce::Point<float> at) { return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, &graph, &graph, now, from, now, 1, true); };
+        graph.mouseDown(event(from));
+        graph.mouseDrag(event(to));
+        graph.mouseUp(event(to));
+        return graph.getHandle(handle) - from;
+    };
+    const float attack = value(CrossModIDs::ampAttack), decay = value(CrossModIDs::ampDecay), sustain = value(CrossModIDs::ampSustain), release = value(CrossModIDs::ampRelease);
+    const auto moved = drag(1, { 10.0f, 20.0f });
+    TEST_ASSERT(moved.getDistanceFrom({ 10.0f, 20.0f }) < 1.0f, "The point goes where the mouse goes");
+    TEST_ASSERT(value(CrossModIDs::ampDecay) > decay && value(CrossModIDs::ampSustain) < sustain && value(CrossModIDs::ampAttack) == attack && value(CrossModIDs::ampRelease) == release,
+                "The middle point changes decay and sustain, and nothing else");
+    drag(0, { 20.0f, 0.0f });
+    drag(2, { 900.0f, 0.0f });
+    TEST_ASSERT(value(CrossModIDs::ampAttack) > attack && value(CrossModIDs::ampRelease) > 9.99f, "The others change attack and release, up to the end of the range");
+
+    juce::AudioBuffer<float> audio(juce::jmax(p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()), 256);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+    p.processBlock(audio, midi);
+    const auto playing = p.getEngine().getEnvelopeState(0, 0);
+    TEST_ASSERT(playing.state == Envelope::State::Attack && playing.level > 0.0f, "It sees the voice that plays");
+}
+
 int main()
 {
+    const juce::ScopedJuceInitialiser_GUI juceLibrary;
     std::cout << "========================================\n";
     std::cout << "Running CrossMod Synthesizer Unit Tests\n";
     std::cout << "========================================\n";
@@ -1336,10 +1941,21 @@ int main()
     testPresetManager();
     testBpmSync();
     testDualAndPolyGlide();
+    testDrawnWaves();
+    testDrawnWavesInPlugin();
+    testFilterModels();
+    testUnisonAndSteps();
+    testArpeggiator();
+    testAudioIn();
+    testEnvelopeGraph();
+    std::cout << "\n--- Compare A and B ---\n";
+    TEST_ASSERT(testABCompare<CrossModProcessor>() == 0, "Two versions of the sound");
+    testPresetBox([](bool ok, const char* what) { TEST_ASSERT(ok, what); });
     testStereoSeparationAndWidth();
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();
     testMidiLearn();
+    testSustainPedalAndRepeatability();
 
     std::cout << "\n========================================\n";
     if (g_testFailures == 0)

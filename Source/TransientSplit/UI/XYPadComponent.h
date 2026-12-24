@@ -3,19 +3,14 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../Parameters/ParameterIDs.h"
+#include "../DSP/Modulation/ModEngine.h"
 #include <vector>
-
-struct XYMotionPoint
-{
-    float x = 0.0f; // -1.0 to 1.0
-    float y = 0.0f; // -1.0 to 1.0
-};
 
 class XYPadComponent : public juce::Component,
                        private juce::Timer
 {
 public:
-    explicit XYPadComponent(juce::AudioProcessorValueTreeState& apvts, int padIndex = 1);
+    XYPadComponent(juce::AudioProcessorValueTreeState& apvts, ModEngine& modEngine, int padIndex = 1);
     ~XYPadComponent() override;
 
     void paint(juce::Graphics& g) override;
@@ -29,8 +24,13 @@ private:
     void timerCallback() override;
     void updatePointFromMouse(const juce::MouseEvent& e);
     void setXYValues(float x, float y);
+    void showXYValues(float x, float y);
+    void mouseReleased();
+    void setSwitch(const juce::ParameterID& id, bool on);
+    void beginGesture(bool begin);
 
     juce::AudioProcessorValueTreeState& apvts;
+    ModEngine& mod;
     int padIdx = 1;
 
     juce::Label titleLabel;
@@ -42,19 +42,16 @@ private:
     juce::Label speedLabel;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> speedAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> loopAttachment;
 
     juce::Rectangle<int> padBounds;
 
     float currentX = 0.0f; // -1.0 to 1.0
     float currentY = 0.0f; // -1.0 to 1.0
 
-    bool isRecording = false;
-    bool isLooping = false;
     bool isDragging = false;
 
-    static constexpr int MaxRecordedPoints = 900; // 15 seconds at 60 Hz
-    std::vector<XYMotionPoint> recordedMotion;
-    float loopPlaybackIndex = 0.0f;
+    std::vector<XYMotionPoint> trail; // the recorded movement, as last drawn
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(XYPadComponent)
 };

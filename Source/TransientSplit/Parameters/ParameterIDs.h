@@ -68,6 +68,12 @@ namespace IDs
     inline const juce::ParameterID masterGain { "master_gain", 1 };
     inline const juce::ParameterID masterLimiter { "master_limiter", 1 };
     inline const juce::ParameterID outputRoutingMode { "output_routing_mode", 1 };
+    inline const juce::ParameterID listen { "listen", 1 };
+    inline const juce::ParameterID loudnessMatch { "loudness_match", 1 };
+    inline const juce::ParameterID difference { "difference", 1 };
+    inline const juce::ParameterID hqDistortion { "hq_distortion", 1 };
+    inline const juce::ParameterID splitSidechain { "split_sidechain", 1 };
+    inline const juce::ParameterID spectralHq { "spectral_hq", 1 };
 
     // Transient Chain Slots (Slots 1..4)
     inline juce::ParameterID getTransSlotSrc(int i)     { return { "transSlot" + juce::String(i) + "_src", 1 }; }

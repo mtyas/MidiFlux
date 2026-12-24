@@ -32,7 +32,7 @@ void CrossModSlider::mouseDoubleClick(const juce::MouseEvent& e)
     juce::ignoreUnused(e);
     if (rangedParam != nullptr)
     {
-        setValue(rangedParam->getDefaultValue(), juce::sendNotificationAsync);
+        setValue(rangedParam->convertFrom0to1(rangedParam->getDefaultValue()), juce::sendNotificationAsync);
     }
 }
 
@@ -98,14 +98,62 @@ void CrossModSlider::showContextMenu()
             else if (result == 5)
             {
                 if (rangedParam != nullptr)
-                    setValue(rangedParam->getDefaultValue(), juce::sendNotificationAsync);
+                    setValue(rangedParam->convertFrom0to1(rangedParam->getDefaultValue()), juce::sendNotificationAsync);
             }
         });
+}
+
+int addModRoute(juce::AudioProcessorValueTreeState& apvts, ModSource source, ModDestination destination)
+{
+    const auto value = [&](const juce::ParameterID& id) { return (int) apvts.getRawParameterValue(id.getParamID())->load(); };
+    const auto set = [&](const juce::ParameterID& id, float newValue)
+    {
+        auto* p = apvts.getParameter(id.getParamID());
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(newValue));
+        p->endChangeGesture();
+    };
+
+    for (int i = 0; i < CrossModIDs::NUM_MOD_SLOTS; ++i)
+        if (value(CrossModIDs::modSlotSource(i)) == (int) source && value(CrossModIDs::modSlotDest(i)) == (int) destination)
+            return i;
+    for (int i = 0; i < CrossModIDs::NUM_MOD_SLOTS; ++i)
+        if (value(CrossModIDs::modSlotSource(i)) == 0 || value(CrossModIDs::modSlotDest(i)) == 0)
+        {
+            set(CrossModIDs::modSlotAmount(i), 0.25f);
+            set(CrossModIDs::modSlotCurve(i), 0.0f);
+            set(CrossModIDs::modSlotDest(i), (float) destination);
+            set(CrossModIDs::modSlotSource(i), (float) source);
+            return i;
+        }
+    return -1;
+}
+
+bool CrossModSlider::isInterestedInDragSource(const SourceDetails& details)
+{
+    return apvts != nullptr && details.description.toString().startsWith("modSource:")
+        && ParameterFactory::getModDestinationFor(targetParamID) != ModDestination::None;
+}
+
+void CrossModSlider::itemDropped(const SourceDetails& details)
+{
+    isDropTarget = false;
+    repaint();
+    const auto source = static_cast<ModSource>(details.description.toString().fromFirstOccurrenceOf(":", false, false).getIntValue());
+    if (addModRoute(*apvts, source, ParameterFactory::getModDestinationFor(targetParamID)) < 0)
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Modulation matrix",
+                                               "All 16 slots are in use. Set one to Off to free it.");
 }
 
 void CrossModSlider::paint(juce::Graphics& g)
 {
     juce::Slider::paint(g);
+
+    if (isDropTarget)
+    {
+        g.setColour(juce::Colour(0xfff39c12));
+        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 5.0f, 2.0f);
+    }
 
     // Draw pulsating indicator if currently learning
     if (midiLearnManager != nullptr && midiLearnManager->isLearningParam(targetParamID))
@@ -152,6 +200,7 @@ void CrossModKnob::init(juce::Component& parent,
 
     auto* param = apvts.getParameter(pid.getParamID());
     slider->setParamInfo(pid.getParamID(), param, &mlm);
+    slider->setState(apvts);
 
     parent.addAndMakeVisible(slider.get());
 

@@ -8,6 +8,8 @@
 #include "PreProcessorsCombinedComponent.h"
 #include "ModulatorsPanelComponent.h"
 #include "ModMatrixComponent.h"
+#include "ABCompare.h"
+#include "PresetBox.h"
 #include <array>
 
 class TransientSplitProcessor;
@@ -48,10 +50,11 @@ private:
 
     // Undo / Redo
     juce::TextButton undoBtn { "UNDO" };
+    ABButton abBtn;
     juce::TextButton redoBtn { "REDO" };
 
     // Preset Controls
-    juce::ComboBox presetCombo;
+    PresetBox presetCombo { "OmniSplit" };
     juce::TextButton prevPresetBtn { "<" };
     juce::TextButton nextPresetBtn { ">" };
     juce::TextButton savePresetBtn { "SAVE" };
@@ -69,13 +72,25 @@ private:
     juce::Label outGainLabel;
 
     juce::ToggleButton limiterButton { "LIMITER" };
+    juce::ToggleButton hqButton { "HQ" };
     juce::ComboBox outputRoutingCombo;
+
+    juce::ComboBox listenCombo;
+    juce::Label listenLabel;
+    juce::ToggleButton matchButton { "MATCH" };
+    juce::ToggleButton differenceButton { "DIFF" };
+    juce::Label matchLabel;
+    juce::TooltipWindow tooltips { this, 600 };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> balanceAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> dryWetAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> outGainAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> limiterAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> outputRoutingAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> listenAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> hqAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> differenceAttachment;
 
     // Top Navigation Tabs (in user's exact requested order)
     juce::TextButton preProcTabBtn { "1. PRE-PROCESSORS" };

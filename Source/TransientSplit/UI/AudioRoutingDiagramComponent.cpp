@@ -626,7 +626,7 @@ void AudioRoutingDiagramComponent::paint(juce::Graphics& g)
 
     g.setColour(TransientLookAndFeel::textMuted);
     g.setFont(juce::FontOptions(10.0f));
-    g.drawText("• Drag pins to patch  • Click Effect Name to switch algorithm  • Right-click pin to unpatch", getWidth() - 580, 12, 550, 34, juce::Justification::centredRight);
+    g.drawText(juce::String::fromUTF8("• Drag pins to patch  • Click Effect Name to switch algorithm  • Right-click pin to unpatch"), getWidth() - 580, 12, 550, 34, juce::Justification::centredRight);
 
     // 1. Draw All Connected Cables
     for (int s = 0; s < 8; ++s)
@@ -777,7 +777,7 @@ void AudioRoutingDiagramComponent::paint(juce::Graphics& g)
 
         g.setColour(isBypassed ? TransientLookAndFeel::textMuted : TransientLookAndFeel::textBright);
         g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-        g.drawText(algoName + " ▾", node.algoClickBounds, juce::Justification::centred);
+        g.drawText(algoName + juce::String::fromUTF8(" ▾"), node.algoClickBounds, juce::Justification::centred);
 
         // In & Out Mini Labels above/below dials
         const auto b = node.bounds;

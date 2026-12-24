@@ -1,5 +1,6 @@
 #pragma once
 
+#include <juce_core/juce_core.h>
 #include <cmath>
 #include <algorithm>
 #include <random>
@@ -124,7 +125,7 @@ public:
         if (phase >= 1.0f)
         {
             phase -= 1.0f;
-            shTarget = (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * 2.0f - 1.0f;
+            shTarget = random.nextFloat() * 2.0f - 1.0f;
         }
 
         float raw = 0.0f;
@@ -204,4 +205,6 @@ private:
     int sampleCounter = 0;
     int scopeWriteIndex = 0;
     std::array<float, ScopeBufferSize> scopeBuffer;
+
+    juce::Random random;
 };

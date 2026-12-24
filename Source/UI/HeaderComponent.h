@@ -3,12 +3,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../Engine/MidiChainProcessor.h"
 #include "../Engine/PresetManager.h"
+#include "PresetBox.h"
 #include "../Engine/UndoHistoryManager.h"
 
 namespace MidiFlux
 {
 
-class HeaderComponent : public juce::Component
+class HeaderComponent : public juce::Component, private juce::Timer
 {
 public:
     HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& history);
@@ -27,6 +28,9 @@ public:
     std::function<void()> onRackNeedsRefresh;
 
 private:
+    /** Follows changes made by host automation and MIDI learn */
+    void timerCallback() override;
+
     MidiChainProcessor& chainProcessor;
     UndoHistoryManager& undoHistory;
 
@@ -48,7 +52,7 @@ private:
 
     // Presets
     juce::Label presetLabel{ "", "PRESET:" };
-    juce::ComboBox presetBox;
+    PresetBox presetBox { "MidiFlux" };
     juce::TextButton prevPresetBtn{ "<" };
     juce::TextButton nextPresetBtn{ ">" };
 
@@ -58,6 +62,8 @@ private:
 
     // Global Action Buttons
     juce::TextButton randomAllBtn{ "DICE" };
+    juce::TextButton lockBtn{ "LOCK" };
+    juce::TextButton mpeBtn{ "MPE" };
     juce::TextButton bypassBtn{ "BYPASS" };
     juce::TextButton panicBtn{ "PANIC" };
 

@@ -25,10 +25,16 @@ public:
 
     void setParameters(float attackSec, float decaySec, float sustainLvl, float releaseSec)
     {
-        attackTime = std::max(0.001f, attackSec);
-        decayTime = std::max(0.001f, decaySec);
+        const float a = std::max(0.001f, attackSec);
+        const float d = std::max(0.001f, decaySec);
+        const float r = std::max(0.001f, releaseSec);
         sustainLevel = std::clamp(sustainLvl, 0.0f, 1.0f);
-        releaseTime = std::max(0.001f, releaseSec);
+        if (a == attackTime && d == decayTime && r == releaseTime)
+            return;
+
+        attackTime = a;
+        decayTime = d;
+        releaseTime = r;
         updateCoefficients();
     }
 
