@@ -43,6 +43,11 @@ program() {
 found=0
 failed=()
 while IFS= read -r plugin; do
+  # The build system also prepares folders for plugins that this job doesn't build
+  if [ -d "$plugin" ] && [ -z "$(find "$plugin" -type f \( -name '*.so' -o -name '*.vst3' -o -path '*/MacOS/*' \) -print -quit)" ]; then
+    echo "not built, skipped: $plugin"
+    continue
+  fi
   found=$((found + 1))
   echo "::group::$plugin"
   log="$tools/last.log"
@@ -60,9 +65,14 @@ while IFS= read -r plugin; do
       ;;
   esac
   echo "::endgroup::"
+  # What was found, on the check's own page
+  why="$(grep -aE 'FAIL|ERROR|WARN|!!!|panicked|rror:' "$log" | awk '!seen[$0]++' | head -n 25 | cut -c 1-400 || true)"
+  why="${why//'%'/%25}"
+  why="${why//$'\r'/}"
+  why="${why//$'\n'/%0A}"
   if [ $ok = 1 ]; then echo "passed: $plugin"
-  elif [[ "$plugin" == *.clap && "${CLAP_STRICT:-0}" != 1 ]]; then echo "::warning::clap-validator has findings for $plugin (see the log)"
-  else echo "::error::failed: $plugin"; failed+=("$plugin"); fi
+  elif [[ "$plugin" == *.clap && "${CLAP_STRICT:-0}" != 1 ]]; then echo "::warning::clap-validator has findings for $plugin%0A$why"
+  else echo "::error::failed: $plugin%0A$why"; failed+=("$plugin"); fi
 done < <(find "$@" \( -name '*.vst3' -o -name '*.clap' \) -prune -print)
 
 [ $found -gt 0 ] || { echo "::error::no plugins found in: $*"; exit 1; }

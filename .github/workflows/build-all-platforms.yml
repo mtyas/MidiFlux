@@ -22,7 +22,7 @@ jobs:
             artifact_name: MidiFlux-Windows
             build_dir: build
             cmake_flags: ""
-          - os: macos-14
+          - os: macos-15
             artifact_name: MidiFlux-macOS-Universal
             build_dir: build
             cmake_flags: '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"'
@@ -66,21 +66,21 @@ jobs:
 
       - name: Build Plugins & Standalone
         run: |
-          cmake --build ${{ matrix.build_dir }} --config Release --target MidiFlux_All MidiFlux_CLAP MidiFluxTests --parallel
+          .github/scripts/run.sh cmake --build ${{ matrix.build_dir }} --config Release --target MidiFlux_All MidiFlux_CLAP MidiFluxTests --parallel 4
 
       - name: Run Verification Tests
         run: |
           if [ -f "${{ matrix.build_dir }}/Release/MidiFluxTests.exe" ]; then
-            "${{ matrix.build_dir }}/Release/MidiFluxTests.exe"
+            .github/scripts/run.sh "${{ matrix.build_dir }}/Release/MidiFluxTests.exe"
           elif [ -f "${{ matrix.build_dir }}/MidiFluxTests" ]; then
-            "${{ matrix.build_dir }}/MidiFluxTests"
+            .github/scripts/run.sh "${{ matrix.build_dir }}/MidiFluxTests"
           elif [ -f "${{ matrix.build_dir }}/MidiFluxTests_artefacts/Release/MidiFluxTests" ]; then
-            "${{ matrix.build_dir }}/MidiFluxTests_artefacts/Release/MidiFluxTests"
+            .github/scripts/run.sh "${{ matrix.build_dir }}/MidiFluxTests_artefacts/Release/MidiFluxTests"
           else
             echo "Searching for MidiFluxTests executable..."
             TEST_BIN=$(find ${{ matrix.build_dir }} -type f \( -name "MidiFluxTests" -o -name "MidiFluxTests.exe" \) | head -n 1)
             if [ -n "$TEST_BIN" ]; then
-              "$TEST_BIN"
+              .github/scripts/run.sh "$TEST_BIN"
             else
               echo "Error: MidiFluxTests executable not found."
               exit 1

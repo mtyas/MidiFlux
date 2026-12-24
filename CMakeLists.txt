@@ -150,6 +150,10 @@ target_include_directories(MidiFluxTests PRIVATE Source)
 
 # These tests check with assert(), which a Release build would otherwise compile out
 target_compile_options(MidiFluxTests PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
+# Windows gives a program 1 MB of stack, macOS and Linux 8 MB. The tests keep whole plugins there
+if(MSVC)
+    target_link_options(MidiFluxTests PRIVATE /STACK:8388608)
+endif()
 
 # ==============================================================================
 # CrossMod Synthesizer (VST3, Standalone, CLAP)
