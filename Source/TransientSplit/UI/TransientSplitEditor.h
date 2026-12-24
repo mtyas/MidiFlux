@@ -9,6 +9,7 @@
 #include "ModulatorsPanelComponent.h"
 #include "ModMatrixComponent.h"
 #include "ABCompare.h"
+#include "PresetBox.h"
 #include <array>
 
 class TransientSplitProcessor;
@@ -53,7 +54,7 @@ private:
     juce::TextButton redoBtn { "REDO" };
 
     // Preset Controls
-    juce::ComboBox presetCombo;
+    PresetBox presetCombo { "OmniSplit" };
     juce::TextButton prevPresetBtn { "<" };
     juce::TextButton nextPresetBtn { ">" };
     juce::TextButton savePresetBtn { "SAVE" };

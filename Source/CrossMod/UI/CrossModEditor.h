@@ -8,6 +8,7 @@
 #include "FxSectionComponent.h"
 #include "CrossModKnob.h"
 #include "TuningButton.h"
+#include "PresetBox.h"
 #include "WaveEditorComponent.h"
 #include "../CrossModProcessor.h"
 
@@ -26,7 +27,7 @@ private:
     VintageLookAndFeel vintageLaf;
 
     // Header Controls
-    juce::ComboBox presetBox;
+    PresetBox presetBox { "CrossMod" };
     juce::TextButton prevPresetBtn { "<" };
     juce::TextButton nextPresetBtn { ">" };
     juce::TextButton savePresetBtn { "SAVE" };

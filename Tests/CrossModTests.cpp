@@ -3,6 +3,7 @@
 #include <iostream>
 #include <cassert>
 #include "ABCompareTest.h"
+#include "PresetBoxTest.h"
 #include <cmath>
 
 #include "../Source/CrossMod/DSP/CrossModVoice.h"
@@ -1911,6 +1912,7 @@ int main()
     testAudioIn();
     std::cout << "\n--- Compare A and B ---\n";
     TEST_ASSERT(testABCompare<CrossModProcessor>() == 0, "Two versions of the sound");
+    testPresetBox([](bool ok, const char* what) { TEST_ASSERT(ok, what); });
     testStereoSeparationAndWidth();
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();

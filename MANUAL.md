@@ -462,6 +462,7 @@ The strip above the keyboard lights up with the notes coming in (blue) and going
 ## 8. Preset Management & State Persistence
 
 MidiFlux includes a full preset manager that persists every aspect of your session:
+- **Search and Favourites**: Click the preset name to open the list. Type to search in the names; click a star to mark a favourite, and **Favourites** to see only those. A click or the up and down keys load a preset while the list stays open, so you can try one after the other. Return, a double-click, Escape or a click outside close it.
 - **Factory Presets**: Includes crafted production setups (*Cinematic Arp Cascades*, *Lo-Fi Soul Chords*, *Trap Hi-Hat Rolls*, *Evolving Ambient Drone*, *Tight Funk Quantize*).
 - **Editable Presets**: Modify any factory preset or create custom presets. Saving updates the `.mfpreset` XML file directly.
 - **Save / Save As / Delete**: Manage your preset library directly inside the plugin UI.

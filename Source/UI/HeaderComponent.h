@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../Engine/MidiChainProcessor.h"
 #include "../Engine/PresetManager.h"
+#include "PresetBox.h"
 #include "../Engine/UndoHistoryManager.h"
 
 namespace MidiFlux
@@ -51,7 +52,7 @@ private:
 
     // Presets
     juce::Label presetLabel{ "", "PRESET:" };
-    juce::ComboBox presetBox;
+    PresetBox presetBox { "MidiFlux" };
     juce::TextButton prevPresetBtn{ "<" };
     juce::TextButton nextPresetBtn{ ">" };
 
