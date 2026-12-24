@@ -67,6 +67,7 @@ public:
     const Value difference = find(IDs::difference);
     const Value hqDistortion = find(IDs::hqDistortion);
     const Value splitSidechain = find(IDs::splitSidechain);
+    const Value spectralHq = find(IDs::spectralHq);
     const std::array<Value, 2> xySpeed = { find(IDs::xy1_speed), find(IDs::xy2_speed) };
     const std::array<Value, 2> xyRecord = { find(IDs::xy1_rec), find(IDs::xy2_rec) };
     const std::array<Value, 2> xyPlay = { find(IDs::xy1_play), find(IDs::xy2_play) };

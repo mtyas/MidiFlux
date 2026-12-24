@@ -1151,13 +1151,96 @@ void testSidechainSplitting()
     juce::MemoryBlock saved;
     set(IDs::hqDistortion, 1.0f);
     auto state = plugin.getAPVTS().copyState();
-    for (const auto& id : { IDs::hqDistortion, IDs::splitSidechain })
+    for (const auto& id : { IDs::hqDistortion, IDs::splitSidechain, IDs::spectralHq })
         state.removeChild(state.getChildWithProperty("id", id.getParamID()), nullptr);
     juce::AudioProcessor::copyXmlToBinary(*state.createXml(), saved);
     plugin.setStateInformation(saved.getData(), (int) saved.getSize());
     assert(plugin.getAPVTS().getRawParameterValue("hq_distortion")->load() == 0.0f);
     assert(plugin.getAPVTS().getRawParameterValue("split_sidechain")->load() == 0.0f);
     assert(plugin.getAPVTS().getRawParameterValue("listen")->load() == 10.0f);
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testHighQualityHarmonicSplit()
+{
+    std::cout << "Testing the HQ harmonic split..." << std::endl;
+    // How far a mixture of steady tones and noise can be taken apart: the leftover error in dB
+    juce::Random random(3);
+    std::vector<float> tones, noise;
+    for (int i = 0; i < 48000 * 3; ++i)
+    {
+        float tone = 0.0f;
+        for (int h = 1; h <= 8; ++h)
+            tone += std::sin(juce::MathConstants<float>::twoPi * std::fmod(110.0f * (float) h * (float) i / 48000.0f, 1.0f)) * 0.2f / (float) h;
+        tones.push_back(tone);
+        noise.push_back((random.nextFloat() - 0.5f) * 0.3f);
+    }
+    const auto split = [&](bool hq, int source, int blockSize, float lookaheadMs)
+    {
+        TransientSplitEngine engine;
+        engine.prepare(48000.0, 512);
+        for (int s = 0; s < 8; ++s)
+            engine.setSlotRouting(s, 0);
+        engine.setSlotInputSource(0, source);
+        engine.setSlotRouting(0, 1);
+        engine.setSplitParameters(5.0f, 80.0f, 0.5f, -40.0f, static_cast<DetectionMode>(0), lookaheadMs);
+        engine.setSpectralHarmonicParameters(0.5f, 0.5f, 10.0f);
+        engine.setMasterParameters(0.0f, 1.0f, 0.0f, false);
+        engine.setHighQualitySpectral(hq);
+        const auto late = (size_t) engine.getLatencySamples();
+        std::vector<float> out;
+        for (size_t pos = 0; pos < tones.size();)
+        {
+            const int n = juce::jmin(blockSize, (int) (tones.size() - pos));
+            juce::AudioBuffer<float> buffer(2, n);
+            for (int i = 0; i < n; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.setSample(ch, i, tones[pos + (size_t) i] + noise[pos + (size_t) i]);
+            engine.process(buffer);
+            out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + n);
+            pos += (size_t) n;
+        }
+        out.erase(out.begin(), out.begin() + (std::ptrdiff_t) late);
+        return out;
+    };
+    const auto error = [](const std::vector<float>& out, const std::vector<float>& wanted)
+    {
+        double wrong = 0.0, all = 0.0;
+        for (size_t i = 24000; i < out.size() - 8000; ++i)
+        {
+            wrong += juce::square(out[i] - wanted[i]);
+            all += juce::square(wanted[i]);
+        }
+        return 10.0 * std::log10(wrong / all);
+    };
+    const auto harmonic = split(true, 13, 512, 0.0f), rest = split(true, 14, 512, 0.0f);
+    const double normalTone = error(split(false, 13, 512, 0.0f), tones), hqTone = error(harmonic, tones), hqNoise = error(rest, noise);
+    std::cout << "  - tones: error " << normalTone << " dB, with HQ " << hqTone << " dB; noise with HQ " << hqNoise << " dB" << std::endl;
+    assert(hqTone < -12.0 && hqTone < normalTone - 8.0 && hqNoise < -7.0);
+
+    // Nothing gets lost, and every other split is as late as this one, whatever the lookahead and the block size
+    for (const float lookaheadMs : { 0.0f, 7.0f })
+    {
+        const auto a = split(true, 13, 100, lookaheadMs), b = split(true, 14, 512, lookaheadMs), input = split(true, 1, 512, lookaheadMs);
+        const auto attack = split(true, 2, 512, lookaheadMs), body = split(true, 3, 33, lookaheadMs);
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            assert(std::abs(a[i] - harmonic[i]) < 1.0e-5f || lookaheadMs > 0.0f);
+            assert(std::abs(a[i] + b[i] - input[i]) < 1.0e-5f);
+            assert(std::abs(attack[i] + body[i] - input[i]) < 1.0e-5f);
+            assert(std::abs(input[i] - tones[i] - noise[i]) < 1.0e-5f);
+        }
+    }
+
+    // The plugin tells the host, also when it is switched while running
+    const juce::ScopedJuceInitialiser_GUI init;
+    TransientSplitProcessor plugin;
+    plugin.setRateAndBufferSizeDetails(48000.0, 256);
+    plugin.prepareToPlay(48000.0, 256);
+    const int before = plugin.getLatencySamples();
+    plugin.getAPVTS().getParameter("spectral_hq")->setValueNotifyingHost(1.0f);
+    plugin.prepareToPlay(48000.0, 256);
+    assert(plugin.getLatencySamples() == before + 3584);
     std::cout << "PASSED!" << std::endl;
 }
 
@@ -1193,6 +1276,7 @@ int main()
         testOldProjectsKeepTheirRouting();
         testHighQualityDistortion();
         testSidechainSplitting();
+        testHighQualityHarmonicSplit();
         if (testABCompare<TransientSplitProcessor>("Record") != 0) // a project never opens in the middle of a recording
             throw std::runtime_error("A/B compare");
         std::cout << "[PASS] Compare A and B" << std::endl;

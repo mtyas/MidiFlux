@@ -143,10 +143,17 @@ public:
         sensAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::spectralHarmonicSens.getParamID(), sensSlider);
         focusAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::spectralFocus.getParamID(), focusSlider);
         smoothAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::spectralSmoothing.getParamID(), smoothSlider);
+
+        hqButton.getProperties().set("accentColor", juce::Colour(0xffa855f7).toString());
+        hqButton.setTooltip("Split each frequency on its own: much cleaner, but it delays the sound by about 75 ms. Your DAW makes up for "
+                            "that when it plays back; leave it off to play live");
+        addAndMakeVisible(hqButton);
+        hqAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::spectralHq.getParamID(), hqButton);
     }
 
     void resized() override
     {
+        hqButton.setBounds(getWidth() - 64, 5, 54, 20);
         auto area = getLocalBounds().reduced(20, 16);
         const int colW = area.getWidth() / 3;
 
@@ -189,6 +196,8 @@ private:
     juce::Slider sensSlider, focusSlider, smoothSlider;
     juce::Label sensLabel, focusLabel, smoothLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sensAttachment, focusAttachment, smoothAttachment;
+    juce::ToggleButton hqButton { "HQ" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> hqAttachment;
 };
 
 // 4. Phase & Spatial Splitting Panel

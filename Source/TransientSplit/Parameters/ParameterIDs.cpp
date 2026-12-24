@@ -524,6 +524,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
     // Later additions stay at the end, so that hosts which count parameters find the old ones where they were
     params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::hqDistortion, "HQ Distortion", false));
     params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::splitSidechain, "Split From Sidechain", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::spectralHq, "HQ Harmonic Split", false));
 
     return { params.begin(), params.end() };
 }

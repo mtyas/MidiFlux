@@ -33,7 +33,7 @@ void TransientSplitProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     currentSampleRate = sampleRate;
     engine.prepare(sampleRate, samplesPerBlock);
     updateEngineParameters();
-    setLatencySamples(engine.getLookaheadSamples());
+    setLatencySamples(engine.getLatencySamples());
     startTimerHz(XYMotionLoop::PointsPerSecond);
 }
 
@@ -235,6 +235,7 @@ void TransientSplitProcessor::updateEngineParameters(int numSamples)
     const float specFocus = raw.spectralFocus->load();
     const float specSmooth = raw.spectralSmoothing->load();
     engine.setSpectralHarmonicParameters(specSens, specFocus, specSmooth);
+    engine.setHighQualitySpectral(isOn(raw.spectralHq));
 
     // 8e. Pre-Processors: Phase & Spatial
     const float phaseThresh = raw.phaseSpatialThresh->load();
@@ -339,7 +340,9 @@ void TransientSplitProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             if (pos->getPpqPosition().hasValue())
             {
                 const bool isPlaying = pos->getIsPlaying();
-                engine.syncToHostPosition(*pos->getPpqPosition(), isPlaying);
+                // The sound that comes out now is from this much earlier in the song
+                const double lateBeats = engine.getLatencySamples() / currentSampleRate * pos->getBpm().orFallback(120.0) / 60.0;
+                engine.syncToHostPosition(*pos->getPpqPosition() - lateBeats, isPlaying);
             }
         }
     }
@@ -387,11 +390,11 @@ void TransientSplitProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
 void TransientSplitProcessor::timerCallback()
 {
-    // Changing the lookahead changes the delay the host has to compensate for. Checked here because telling
+    // Changing the lookahead or the HQ split changes the delay the host has to compensate for. Checked here because telling
     // the host from the audio thread would allocate memory there
-    const int lookahead = engine.getLookaheadSamples();
-    if (lookahead != getLatencySamples())
-        setLatencySamples(lookahead);
+    const int latency = engine.getLatencySamples();
+    if (latency != getLatencySamples())
+        setLatencySamples(latency);
 
     recordXYMotion();
 }

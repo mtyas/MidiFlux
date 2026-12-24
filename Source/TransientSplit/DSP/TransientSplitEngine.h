@@ -6,6 +6,7 @@
 #include "PreProcessors/MidSideSplitter.h"
 #include "PreProcessors/DynamicSplitter.h"
 #include "PreProcessors/SpectralHarmonicSplitter.h"
+#include "PreProcessors/SpectralFrameSplitter.h"
 #include "PreProcessors/PhaseSpatialSplitter.h"
 #include "EffectChain.h"
 #include "Modulation/ModEngine.h"
@@ -46,6 +47,11 @@ public:
         midSideSplitter.prepare(currentSampleRate, currentMaxBlockSize);
         dynamicSplitter.prepare(currentSampleRate, currentMaxBlockSize);
         spectralSplitter.prepare(currentSampleRate, currentMaxBlockSize);
+        frameSplitter.prepare(currentSampleRate);
+        for (auto& line : frameDelay)
+            line.assign(static_cast<size_t>(frameSplitter.getLatencySamples() + extractor.getMaxLookaheadSamples() + 1), 0.0f);
+        for (auto& buffer : frameBuffers)
+            buffer.resize(static_cast<size_t>(currentMaxBlockSize), 0.0f);
         phaseSpatialSplitter.prepare(currentSampleRate, currentMaxBlockSize);
 
         transientChain.prepare(currentSampleRate, currentMaxBlockSize);
@@ -115,6 +121,7 @@ public:
         midSideSplitter.reset();
         dynamicSplitter.reset();
         spectralSplitter.reset();
+        resetFrameSplitter();
         phaseSpatialSplitter.reset();
         transientChain.reset();
         sustainChain.reset();
@@ -168,7 +175,11 @@ public:
     void setSpectralHarmonicParameters(float sens, float focus, float smoothingMs) noexcept
     {
         spectralSplitter.setParameters(sens, focus, smoothingMs);
+        frameSplitter.setParameters(sens, focus, smoothingMs);
     }
+
+    /** Splits tones from noise frequency by frequency. All sound is then late by the time that takes */
+    void setHighQualitySpectral(bool on) noexcept { highQualitySpectral.store(on, std::memory_order_relaxed); }
 
     void setPhaseSpatialParameters(float thresh, float windowMs, float spread) noexcept
     {
@@ -200,6 +211,12 @@ public:
     {
         return std::clamp(static_cast<int>(currentLookaheadMs * 0.001f * currentSampleRate),
                           0, extractor.getMaxLookaheadSamples());
+    }
+
+    /** What the host has to compensate for */
+    int getLatencySamples() const noexcept
+    {
+        return getLookaheadSamples() + (highQualitySpectral.load(std::memory_order_relaxed) ? frameSplitter.getLatencySamples() : 0);
     }
 
     void setSlotInputSource(int slotIndex, int sourceChoice) noexcept
@@ -292,6 +309,19 @@ public:
         const float* inL = mainBuffer.getReadPointer(0);
         const float* inR = (numChannels > 1) ? mainBuffer.getReadPointer(1) : inL;
 
+        const bool useFrames = highQualitySpectral.load(std::memory_order_relaxed);
+        if (useFrames)
+        {
+            if (!framesRunning)
+                resetFrameSplitter();
+            delayForFrames(inL, inR, sidechain, numSamples);
+            inL = frameBuffers[0].data();
+            inR = frameBuffers[1].data();
+            if (sidechain)
+                sidechain = delayedSidechain;
+        }
+        framesRunning = useFrames;
+
         // Apply Pre-Processor Modulations
         const float modAttack = modEngine.getOffset(ModDest::SplitAttack);
         const float modRelease = modEngine.getOffset(ModDest::SplitRelease);
@@ -368,10 +398,24 @@ public:
                                 sidechain ? sidechain[0] : nullptr, sidechain ? sidechain[1] : nullptr);
 
         // Run Spectral & Harmonic Decomposition
-        spectralSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
-                                 harmonicBufferL.data(), harmonicBufferR.data(),
-                                 noiseBufferL.data(), noiseBufferR.data(),
-                                 numSamples);
+        if (useFrames)
+        {
+            const float* const undelayed[2] = { frameBuffers[4].data(), frameBuffers[5].data() };
+            float* const harmonic[2] = { harmonicBufferL.data(), harmonicBufferR.data() };
+            frameSplitter.process(undelayed, harmonic, numSamples);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                noiseBufferL[i] = inL[i] - harmonicBufferL[i];
+                noiseBufferR[i] = inR[i] - harmonicBufferR[i];
+            }
+        }
+        else
+        {
+            spectralSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
+                                     harmonicBufferL.data(), harmonicBufferR.data(),
+                                     noiseBufferL.data(), noiseBufferR.data(),
+                                     numSamples);
+        }
 
         // Run Phase & Spatial Splitting
         phaseSpatialSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
@@ -691,6 +735,40 @@ private:
         }
     }
 
+    void resetFrameSplitter() noexcept
+    {
+        frameSplitter.reset();
+        for (auto& line : frameDelay)
+            std::fill(line.begin(), line.end(), 0.0f);
+        frameDelayPos = 0;
+    }
+
+    /** Fills frameBuffers: 0 and 1 are the input as late as the frame splitter's output, 2 and 3 the sidechain, and
+        4 and 5 the input for the frame splitter, which is only as late as the lookahead */
+    void delayForFrames(const float* inL, const float* inR, const float* const* sidechain, int numSamples) noexcept
+    {
+        const float* const in[4] = { inL, inR, sidechain ? sidechain[0] : nullptr, sidechain ? sidechain[1] : nullptr };
+        const int length = static_cast<int>(frameDelay[0].size());
+        const int late = frameSplitter.getLatencySamples(), lookahead = getLookaheadSamples();
+        for (int c = 0; c < 4; ++c)
+        {
+            int pos = frameDelayPos;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                frameDelay[c][pos] = in[c] ? in[c][i] : 0.0f;
+                frameBuffers[c][i] = frameDelay[c][(pos + length - late) % length];
+                if (c < 2)
+                    frameBuffers[4 + c][i] = frameDelay[c][(pos + length - lookahead) % length];
+                if (++pos == length)
+                    pos = 0;
+            }
+            if (c == 3)
+                frameDelayPos = pos;
+        }
+        delayedSidechain[0] = frameBuffers[2].data();
+        delayedSidechain[1] = sidechain && sidechain[1] ? frameBuffers[3].data() : nullptr;
+    }
+
     /** Follows the average power of the input and the processed sound over about a second, and returns the
         gain that makes them equal. Holds its value in silence. */
     float updateLoudnessMatch(int numSamples) noexcept
@@ -880,6 +958,14 @@ private:
     std::vector<float> bus4AccumL, bus4AccumR;
 
     std::atomic<float> meterInput { 0.0f };
+
+    SpectralFrameSplitter frameSplitter;
+    std::atomic<bool> highQualitySpectral { false };
+    bool framesRunning = false;
+    std::array<std::vector<float>, 4> frameDelay;
+    std::array<std::vector<float>, 6> frameBuffers;
+    int frameDelayPos = 0;
+    const float* delayedSidechain[2] {};
     std::atomic<float> meterOutput { 0.0f };
     std::atomic<float> meterTrans { 0.0f };
     std::atomic<float> meterSust { 0.0f };
