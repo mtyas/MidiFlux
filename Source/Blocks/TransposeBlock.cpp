@@ -39,7 +39,7 @@ const ParameterDefinition& TransposeBlock::getParameterDef(int index) const
 {
     static const std::array<ParameterDefinition, 5> defs = {{
         { "chromatic",   "Chromatic", -36.0f, 36.0f, 0.0f, 1.0f, "st", {} },
-        { "diatonic",    "Diatonic",  -14.0f, 14.0f, 0.0f, 1.0f, "deg", {} },
+        { "diatonic",    "Diatonic",  -14.0f, 14.0f, 0.0f, 1.0f, "steps", {} },
         { "octave",      "Octave",    -3.0f, 3.0f, 0.0f, 1.0f, "oct", {} },
         { "randomJump",  "Rand Jump", 0.0f, 0.5f, 0.0f, 0.01f, "%", {} },
         { "randInterval","Rand Type", 0.0f, 3.0f, 0.0f, 1.0f, "", { "Octave", "Fifth", "Third", "Random" } }

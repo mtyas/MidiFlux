@@ -32,13 +32,20 @@ int ScaleQuantizeBlock::getNumParameters() const
 
 const ParameterDefinition& ScaleQuantizeBlock::getParameterDef(int index) const
 {
+    static const auto scaleNames = []
+    {
+        std::vector<juce::String> names;
+        for (const auto& scale : ScaleTheory::getAllScales())
+            names.push_back(scale.name);
+        return names;
+    }();
     static const std::array<ParameterDefinition, 6> defs = {{
         { "snapAmount", "Snap Amount", 0.0f, 1.0f, 1.0f, 0.01f, "%", {} }, // 0% = Off, 100% = Full
         { "syncGlobal", "Sync Global", 0.0f, 1.0f, 1.0f, 1.0f, "", { "Custom", "Global Scale" } },
         { "rootKey",    "Key",         0.0f, 11.0f, 0.0f, 1.0f, "", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" } },
-        { "scaleType",  "Scale",       0.0f, (float)(NumScales - 1), 0.0f, 1.0f, "", {} },
+        { "scaleType",  "Scale",       0.0f, (float)(NumScales - 1), 0.0f, 1.0f, "", scaleNames },
         { "snapDir",    "Direction",   0.0f, 2.0f, 0.0f, 1.0f, "", { "Closest", "Up", "Down" } },
-        { "shiftDegree","Degree Shift",-7.0f, 7.0f, 0.0f, 1.0f, "deg", {} }
+        { "shiftDegree","Degree Shift",-7.0f, 7.0f, 0.0f, 1.0f, "steps", {} }
     }};
     return defs[juce::jlimit(0, 5, index)];
 }

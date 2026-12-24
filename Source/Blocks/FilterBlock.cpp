@@ -33,8 +33,8 @@ const ParameterDefinition& FilterBlock::getParameterDef(int index) const
 {
     static const std::array<ParameterDefinition, 7> defs = {{
         { "channel",  "Channel",  0.0f, 16.0f, 0.0f, 1.0f, "", { "All", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16" } },
-        { "lowNote",  "Low Note", 0.0f, 127.0f, 0.0f, 1.0f, "", {} },
-        { "highNote", "High Note",0.0f, 127.0f, 127.0f, 1.0f, "", {} },
+        { "lowNote",  "Low Note", 0.0f, 127.0f, 0.0f, 1.0f, "note", {} },
+        { "highNote", "High Note",0.0f, 127.0f, 127.0f, 1.0f, "note", {} },
         { "minVel",   "Min Vel",  1.0f, 127.0f, 1.0f, 1.0f, "", {} },
         { "maxVel",   "Max Vel",  1.0f, 127.0f, 127.0f, 1.0f, "", {} },
         { "passCC",   "Pass CC",  0.0f, 1.0f, 1.0f, 1.0f, "", { "Off", "On" } },

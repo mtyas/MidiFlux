@@ -1,54 +1,40 @@
 #pragma once
 
-#include <juce_core/juce_core.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+/** The look of CrossMod: dark panels, ivory text, amber for settings and blue for everything that moves them */
 class VintageLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    enum KnobColor
+    VintageLookAndFeel();
+
+    struct Colours
     {
-        Amber,
-        Cyan,
-        Crimson,
-        Emerald,
-        Gold,
-        Ivory
+        static inline const juce::Colour background { 0xff141517 }, card { 0xff1e2023 }, edge { 0xff2c2f33 }, well { 0xff111214 },
+                                         control { 0xff292c30 }, controlEdge { 0xff3b3f45 }, text { 0xffe9e4d8 }, muted { 0xff9d988c },
+                                         amber { 0xffd6a248 }, blue { 0xff76b4c9 }, red { 0xffc4604c };
     };
 
-    VintageLookAndFeel();
-    ~VintageLookAndFeel() override = default;
+    static juce::Font bold(float height) { return juce::Font(juce::FontOptions(height, juce::Font::bold)); }
+    static juce::Font plain(float height) { return juce::Font(juce::FontOptions(height)); }
 
-    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
-                          float sliderPosProportional, float rotaryStartAngle,
-                          float rotaryEndAngle, juce::Slider& slider) override;
+    /** A dark window for a picture */
+    static void drawWell(juce::Graphics& g, juce::Rectangle<float> area);
 
-    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
-                          float sliderPos, float minSliderPos, float maxSliderPos,
-                          const juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawComboBox(juce::Graphics&, int width, int height, bool isButtonDown, int, int, int, int, juce::ComboBox&) override;
+    void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
+    juce::Font getComboBoxFont(juce::ComboBox&) override;
+    void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
+    juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
+    void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
+    void drawPopupMenuBackground(juce::Graphics&, int width, int height) override;
+    juce::Font getPopupMenuFont() override { return plain(14.0f); }
+    void drawCallOutBoxBackground(juce::CallOutBox&, juce::Graphics&, const juce::Path&, juce::Image&) override;
+    juce::Rectangle<int> getTooltipBounds(const juce::String&, juce::Point<int>, juce::Rectangle<int>) override;
+    void drawTooltip(juce::Graphics&, const juce::String&, int width, int height) override;
 
-    void drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown,
-                      int buttonX, int buttonY, int buttonW, int buttonH,
-                      juce::ComboBox& box) override;
+private:
+    static juce::TextLayout layoutTooltip(const juce::String&);
 
-    void drawButtonBackground(juce::Graphics& g, juce::Button& button,
-                              const juce::Colour& backgroundColour,
-                              bool shouldDrawButtonAsHighlighted,
-                              bool shouldDrawButtonAsDown) override;
-
-    void drawPopupMenuBackground(juce::Graphics& g, int width, int height) override;
-
-    static juce::Colour getKnobAccentColour(KnobColor color)
-    {
-        switch (color)
-        {
-            case Amber:   return juce::Colour(0xfff39c12);
-            case Cyan:    return juce::Colour(0xff29b6f6);
-            case Crimson: return juce::Colour(0xffe74c3c);
-            case Emerald: return juce::Colour(0xff2ecc71);
-            case Gold:    return juce::Colour(0xfff1c40f);
-            case Ivory:
-            default:      return juce::Colour(0xffe0dcd3);
-        }
-    }
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VintageLookAndFeel)
 };

@@ -17,17 +17,19 @@ void MutatorBlock::prepare(double sampleRate, int)
 void MutatorBlock::reset()
 {
     pitchMap.clear();
+    waiting.clear();
 }
 
 void MutatorBlock::allNotesOff(juce::MidiBuffer& outBuffer)
 {
-    for (auto const& [inKey, outKey] : pitchMap)
-    {
-        int ch = (outKey >> 8) & 0xff;
-        int note = outKey & 0x7f;
-        outBuffer.addEvent(juce::MidiMessage::noteOff(ch, note), 0);
-    }
+    const auto end = [&](int outKey) { outBuffer.addEvent(juce::MidiMessage::noteOff((outKey >> 8) & 0xff, outKey & 0x7f), 0); };
+    for (auto const& [inKey, changed] : pitchMap)
+        end(changed.outKey);
+    for (const auto& later : waiting)
+        if (later.velocity == 0)
+            end(later.outKey);
     pitchMap.clear();
+    waiting.clear();
     MidiBlock::allNotesOff(outBuffer);
 }
 
@@ -86,6 +88,22 @@ void MutatorBlock::processBlock(const juce::MidiBuffer& inputMidi,
         return;
     }
 
+    size_t kept = 0;
+    for (const auto later : waiting)
+    {
+        if (later.time >= sampleClock + ctx.numSamples)
+        {
+            waiting[kept++] = later;
+            continue;
+        }
+        const int channel = (later.outKey >> 8) & 0xff, note = later.outKey & 0x7f;
+        outputMidi.addEvent(later.velocity > 0 ? juce::MidiMessage::noteOn(channel, note, later.velocity) : juce::MidiMessage::noteOff(channel, note),
+                            juce::jmax(0, static_cast<int>(later.time - sampleClock)));
+        if (later.velocity > 0)
+            triggerActivity();
+    }
+    waiting.resize(kept);
+
     for (const auto metadata : inputMidi)
     {
         auto msg = metadata.getMessage();
@@ -123,30 +141,36 @@ void MutatorBlock::processBlock(const juce::MidiBuffer& inputMidi,
 
             // Record mapping so noteOff matches
             int outKey = (ch << 8) | (mutatedNote & 0x7f);
-            pitchMap[key] = outKey;
 
             // Rhythm slip
-            int finalSamplePos = samplePos;
+            int slipSamples = 0;
             if (rng.nextBool(rhythmSlipChance) && rhythmSlipMs > 0.0f)
-            {
-                int slipSamples = static_cast<int>((rhythmSlipMs * 0.001f * currentSampleRate) * rng.nextFloat(0.1f, 1.0f));
-                finalSamplePos = std::min(ctx.numSamples - 1, samplePos + slipSamples);
-            }
+                slipSamples = static_cast<int>((rhythmSlipMs * 0.001f * currentSampleRate) * rng.nextFloat(0.1f, 1.0f));
 
-            auto outMsg = juce::MidiMessage::noteOn(ch, mutatedNote, msg.getVelocity());
-            outputMidi.addEvent(outMsg, finalSamplePos);
-            triggerActivity();
+            pitchMap[key] = { outKey, sampleClock + samplePos + slipSamples };
+            if (samplePos + slipSamples < ctx.numSamples)
+            {
+                outputMidi.addEvent(juce::MidiMessage::noteOn(ch, mutatedNote, msg.getVelocity()), samplePos + slipSamples);
+                triggerActivity();
+            }
+            else
+            {
+                waiting.push_back({ sampleClock + samplePos + slipSamples, outKey, msg.getVelocity() });
+            }
         }
         else if (msg.isNoteOff())
         {
             auto it = pitchMap.find(key);
             if (it != pitchMap.end())
             {
-                int outKey = it->second;
+                const auto changed = it->second;
                 pitchMap.erase(it);
-                int outNote = outKey & 0x7f;
-                auto outMsg = juce::MidiMessage::noteOff(ch, outNote, msg.getVelocity());
-                outputMidi.addEvent(outMsg, samplePos);
+                // Not before the note has started
+                const auto time = juce::jmax(sampleClock + samplePos, changed.start + 1);
+                if (time < sampleClock + ctx.numSamples)
+                    outputMidi.addEvent(juce::MidiMessage::noteOff(ch, changed.outKey & 0x7f, msg.getVelocity()), static_cast<int>(time - sampleClock));
+                else
+                    waiting.push_back({ time, changed.outKey, 0 });
             }
             else
             {
@@ -158,6 +182,8 @@ void MutatorBlock::processBlock(const juce::MidiBuffer& inputMidi,
             outputMidi.addEvent(msg, samplePos);
         }
     }
+
+    sampleClock += ctx.numSamples;
 }
 
 juce::String MutatorBlock::getStatusDescription() const

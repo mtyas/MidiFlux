@@ -94,6 +94,14 @@ target_sources(MidiFlux PRIVATE
     # UI
     Source/UI/CustomLookAndFeel.h
     Source/UI/CustomLookAndFeel.cpp
+    Source/UI/UiTools.h
+    Source/UI/UiTools.cpp
+    Source/UI/ControlInfo.h
+    Source/UI/ControlInfo.cpp
+    Source/UI/BlockControls.h
+    Source/UI/BlockControls.cpp
+    Source/UI/BlockPicture.h
+    Source/UI/BlockPicture.cpp
     Source/UI/BlockCardComponent.h
     Source/UI/BlockCardComponent.cpp
     Source/UI/RackComponent.h
@@ -145,7 +153,9 @@ add_executable(MidiFluxTests Tests/UnitTests.cpp)
 target_link_libraries(MidiFluxTests PRIVATE
     MidiFlux
     juce::juce_core
+    juce::juce_gui_extra
 )
+target_compile_definitions(MidiFluxTests PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
 target_include_directories(MidiFluxTests PRIVATE Source)
 
 # These tests check with assert(), which a Release build would otherwise compile out
@@ -240,9 +250,10 @@ clap_juce_extensions_plugin(TARGET CrossMod
 add_executable(CrossModTests Tests/CrossModTests.cpp)
 target_link_libraries(CrossModTests PRIVATE
     CrossMod
-    juce::juce_core
+    juce::juce_gui_extra
 )
 target_include_directories(CrossModTests PRIVATE Source Source/CrossMod)
+target_compile_definitions(CrossModTests PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
 
 # ==============================================================================
 # TransientSplit Audio Effect (VST3, Standalone, CLAP)

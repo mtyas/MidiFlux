@@ -41,7 +41,14 @@ private:
     float gateScale = 1.0f;       // 0.25 to 2.0 (25% to 200%)
 
     // Track input note -> output transformed note
-    HeldNoteMap<int> noteMap;
+    struct Sounding { int outKey = 0; juce::int64 start = 0; bool ended = false; };
+    HeldNoteMap<Sounding> noteMap;
+
+    // Gate Scale. Longer notes end later than their key. Nobody can know how long a key is going to be held, so
+    // shorter notes go by the length of the note before
+    struct Ending { juce::int64 time = 0; int outKey = 0, inKey = -1; /* -1: the key is up already */ };
+    FixedVector<Ending, 256> endings;
+    juce::int64 sampleClock = 0, lastLength = 0;
 };
 
 } // namespace MidiFlux

@@ -13,6 +13,7 @@
 #include "../Source/Engine/PresetManager.h"
 #include "../Source/Engine/UndoHistoryManager.h"
 #include "../Source/PluginProcessor.h"
+#include "MidiFluxWindowTest.h"
 
 using namespace MidiFlux;
 
@@ -1915,8 +1916,109 @@ void testMpe()
     std::cout << "  -> MPE passed!" << std::endl;
 }
 
-int main()
+/** Settings that were shown but did nothing, or only part of what they say */
+void testRepairedControls()
 {
+    std::cout << "[TEST] Running Swing, Gate Scale, Slip and Ghost Note tests..." << std::endl;
+    using M = juce::MidiMessage;
+    constexpr double rate = 48000.0;
+    constexpr int length = 256;
+
+    struct Played { int note; int start, end; };
+    const auto run = [&](const char* type, std::initializer_list<std::pair<int, float>> settings, const std::vector<std::pair<int, M>>& input, int samples)
+    {
+        MidiChainProcessor chain;
+        chain.prepare(rate, length);
+        chain.clearAllBlocks();
+        chain.addBlock(type);
+        for (const auto& [param, value] : settings)
+            chain.getBlock(0)->setParameterValue(param, value);
+        std::vector<Played> played;
+        juce::MidiBuffer midi;
+        BlockContext ctx;
+        ctx.sampleRate = rate;
+        ctx.numSamples = length;
+        ctx.isPlaying = true;
+        for (int at = 0; at < samples; at += length)
+        {
+            midi.clear();
+            for (const auto& [time, message] : input)
+                if (time >= at && time < at + length)
+                    midi.addEvent(message, time - at);
+            ctx.ppqPosition = at / rate * 2.0;
+            chain.processMidi(midi, ctx);
+            for (const auto e : midi)
+            {
+                const auto m = e.getMessage();
+                if (m.isNoteOn()) played.push_back({ m.getNoteNumber(), at + e.samplePosition, -1 });
+                else if (m.isNoteOff())
+                    for (auto& p : played)
+                        if (p.note == m.getNoteNumber() && p.end < 0) { p.end = at + e.samplePosition; break; }
+            }
+        }
+        return played;
+    };
+    const std::vector<std::pair<int, M>> held { { 0, M::noteOn(1, 60, (juce::uint8) 100) } };
+
+    // Swing: every second step comes later, and the steps in between stay
+    const auto straight = run("arpeggiator", { { 4, 0.0f } }, held, 96000), swung = run("arpeggiator", { { 4, 0.5f } }, held, 96000);
+    assert(straight.size() > 6 && swung.size() > 6);
+    const int step = straight[3].start - straight[2].start;
+    const int longer = swung[3].start - swung[2].start, shorter = swung[4].start - swung[3].start;
+    assert(std::abs((longer + shorter) - 2 * step) <= 2);
+    assert(std::abs(std::abs(longer - shorter) - step / 2) <= 2); // 25 % of a step later
+
+    // Gate Scale: a note gets longer
+    const std::vector<std::pair<int, M>> one { { 0, M::noteOn(1, 60, (juce::uint8) 100) }, { 12000, M::noteOff(1, 60) } };
+    const auto normal = run("transform", { { 5, 1.0f } }, one, 48000), stretched = run("transform", { { 5, 2.0f } }, one, 48000);
+    assert(normal.size() == 1 && stretched.size() == 1);
+    assert(std::abs(normal[0].end - 12000) <= 1);
+    assert(std::abs(stretched[0].end - 24000) <= 300);
+
+    // Slip: later than the end of a buffer, and the note still ends
+    std::vector<std::pair<int, M>> many;
+    for (int i = 0; i < 40; ++i)
+    {
+        many.push_back({ i * 9600, M::noteOn(1, 60, (juce::uint8) 100) });
+        many.push_back({ i * 9600 + 4800, M::noteOff(1, 60) });
+    }
+    const auto slipped = run("mutator", { { 0, 0.0f }, { 2, 0.0f }, { 3, 1.0f }, { 4, 100.0f } }, many, 40 * 9600);
+    assert(slipped.size() == 40);
+    int latest = 0;
+    for (const auto& p : slipped)
+    {
+        latest = std::max(latest, p.start % 9600);
+        assert(p.end > p.start);
+    }
+    assert(latest > 2400 && latest <= 4801); // up to 100 ms
+
+    // Names of notes can be read and typed
+    assert(ScaleTheory::noteName(60) == "C4");
+    MidiChainProcessor chain;
+    chain.addBlock("filter");
+    const auto& low = chain.getBlock(chain.getNumBlocks() - 1)->getParameterDef(1);
+    for (int n = 0; n < 128; ++n)
+        assert(juce::roundToInt(low.fromText(low.toText((float) n))) == n);
+    std::cout << "  -> Repaired controls passed!" << std::endl;
+}
+
+void testWindow()
+{
+    std::cout << "[TEST] Running Window tests..." << std::endl;
+    int wrong = 0;
+    testMidiFluxWindow([&](bool ok, const juce::String& what)
+    {
+        if (!ok) { ++wrong; std::cout << "  FAIL: " << what << std::endl; }
+    });
+    assert(wrong == 0);
+    std::cout << "  -> Window passed!" << std::endl;
+}
+
+int main(int argc, char* argv[])
+{
+    // --window and --engine run one half, so that both can run at the same time
+    const juce::String only(argc > 1 ? argv[1] : "");
+
     std::cout << "========================================" << std::endl;
     std::cout << "  MidiFlux Automated Verification Suite  " << std::endl;
     std::cout << "========================================" << std::endl;
@@ -1931,6 +2033,13 @@ int main()
         "<MidiFluxPresets><Preset name=\"Mine\" isFactory=\"0\"><MidiFluxState rootKey=\"3\"/></Preset></MidiFluxPresets>");
     assert(PresetManager::getPresets().front().name == "Mine");
     assert(PresetManager::getPresets().size() == PresetManager::getFactoryPresets().size() + 1);
+
+    if (only == "--window")
+    {
+        testWindow();
+        userDataFolder().deleteRecursively();
+        return 0;
+    }
 
     testScaleTheory();
     testChordInversions();
@@ -1957,8 +2066,11 @@ int main()
     testChannelSpread();
     testRandomLock();
     testMpe();
+    testRepairedControls();
+    if (only != "--engine")
+        testWindow();
 
-    std::cout << "\n>>> ALL 24 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
+    std::cout << "\n>>> ALL 26 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
     userDataFolder().deleteRecursively();
     return 0;
 }

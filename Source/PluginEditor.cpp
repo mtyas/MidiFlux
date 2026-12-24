@@ -3,138 +3,137 @@
 namespace MidiFlux
 {
 
-MidiFluxAudioProcessorEditor::MidiFluxAudioProcessorEditor(MidiFluxAudioProcessor& p)
-    : AudioProcessorEditor(&p), audioProcessor(p),
-      header(p.getChain(), undoHistory),
-      scaleSequencer(p.getChain()),
-      rack(p.getChain()),
-      midiMonitor(p.getChain()),
-      midiDragTile("MidiFlux", [&p](int bars) { return p.getOutputCapture().getLastBars(bars); }),
-      virtualKeyboard(21, 88) // A0 to C8 (88 keys)
+MidiFluxContent::MidiFluxContent(MidiFluxAudioProcessor& p)
+    : processor(p), header(p.getChain(), history), timeline(p.getChain()), rack(p.getChain()),
+      dragTile("MidiFlux", [&p](int bars) { return p.getOutputCapture().getLastBars(bars); }), keyboard(p.getChain())
 {
-    setLookAndFeel(&customLookAndFeel);
-
-    // Initialize Undo History with initial state
-    undoHistory.reset(audioProcessor.getChain().getState());
-
-    rack.onStateMutated = [this]() {
-        undoHistory.pushState(audioProcessor.getChain().getState());
-    };
-
-    header.onRackNeedsRefresh = [this]() {
-        rack.rebuildCards();
-    };
-
-    header.onStateChanged = [this]() {
-        rack.rebuildCards();
-        scaleSequencer.rebuildBlockCards();
-        undoHistory.pushState(audioProcessor.getChain().getState());
-    };
-
-    scaleSequencer.onProgressionChanged = [this]() {
-        undoHistory.pushState(audioProcessor.getChain().getState());
-    };
+    history.reset(p.getChain().getState());
+    rack.onChanged = [this](const juce::String& name) { changed(name); };
+    timeline.onChanged = [this] { changed(); };
+    header.onChanged = [this] { changed(); };
+    header.onUndo = [this] { undo(); };
+    header.onRedo = [this] { redo(); };
+    header.onAddModule = [this](juce::Component& target) { rack.showAddMenu(target); };
+    header.onPanic = [this] { processor.triggerPanic(); keyboard.clear(); monitor.clear(); };
+    const auto show = [this] { showPanels(header.timeline.getToggleState(), monitor.rollShown, header.keyboard.getToggleState()); };
+    header.timeline.onClick = show;
+    header.keyboard.onClick = show;
+    monitor.onToggleRoll = show;
+    keyboard.onNoteOn = [this](int note, int velocity) { processor.injectVirtualMidi(juce::MidiMessage::noteOn(1, note, (juce::uint8) velocity)); };
+    keyboard.onNoteOff = [this](int note) { processor.injectVirtualMidi(juce::MidiMessage::noteOff(1, note)); };
+    dragTile.setColours(Col::control, Col::accent);
 
     addAndMakeVisible(header);
-    addChildComponent(scaleSequencer);
-    scaleSequencer.setVisible(scaleSequencerVisible);
+    addChildComponent(timeline);
     addAndMakeVisible(rack);
-    addAndMakeVisible(midiMonitor);
-    midiMonitor.onToggleRoll = [this]() { resized(); };
-    midiDragTile.setColours(juce::Colour(0xff161b22), juce::Colour(0xff00e5ff));
-    addAndMakeVisible(midiDragTile);
-    addAndMakeVisible(virtualKeyboard);
-
-    // Connect panic
-    header.onPanicTriggered = [this]() {
-        audioProcessor.triggerPanic();
-    };
-
-    // Connect keyboard toggle
-    header.onToggleKeyboard = [this]() {
-        keyboardVisible = !keyboardVisible;
-        virtualKeyboard.setVisible(keyboardVisible);
-        resized();
-    };
-
-    // Connect scale sequencer toggle
-    header.onToggleScaleSequencer = [this]() {
-        scaleSequencerVisible = !scaleSequencerVisible;
-        scaleSequencer.setVisible(scaleSequencerVisible);
-        resized();
-    };
-
-    // Connect virtual keyboard
-    virtualKeyboard.onNoteOn = [this](int ch, int note, uint8_t vel) {
-        audioProcessor.injectVirtualMidi(juce::MidiMessage::noteOn(ch, note, vel));
-    };
-
-    virtualKeyboard.onNoteOff = [this](int ch, int note) {
-        audioProcessor.injectVirtualMidi(juce::MidiMessage::noteOff(ch, note));
-    };
-
-    setSize(1180, 680);
-    setResizable(true, true);
-    setResizeLimits(1120, 540, 2560, 1440);
+    addAndMakeVisible(monitor);
+    addAndMakeVisible(dragTile);
+    addAndMakeVisible(keyboard);
     setWantsKeyboardFocus(true);
+    const int panels = p.windowPanels.load();
+    showPanels((panels & 1) != 0, (panels & 2) != 0, (panels & 4) != 0);
 }
 
-MidiFluxAudioProcessorEditor::~MidiFluxAudioProcessorEditor()
+void MidiFluxContent::showPanels(bool t, bool r, bool k)
 {
-    setLookAndFeel(nullptr);
+    header.timeline.setToggleState(t, juce::dontSendNotification);
+    header.keyboard.setToggleState(k, juce::dontSendNotification);
+    monitor.rollShown = r;
+    timeline.setVisible(t);
+    if (!k)
+        keyboard.releaseAll();
+    keyboard.setVisible(k);
+    processor.windowPanels = (t ? 1 : 0) | (r ? 2 : 0) | (k ? 4 : 0);
+    resized();
+    repaint();
 }
 
-bool MidiFluxAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
+void MidiFluxContent::tick()
 {
-    // Ctrl+Z / Cmd+Z for Undo
-    if (key.getModifiers().isCommandDown() && !key.getModifiers().isShiftDown()
-        && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z'))
+    events.clear();
+    processor.getChain().getPendingActivityEvents(events);
+    monitor.add(events);
+    keyboard.add(events);
+}
+
+void MidiFluxContent::undo()
+{
+    if (history.undo(processor.getChain()))
+        rack.updateCards();
+}
+
+void MidiFluxContent::redo()
+{
+    if (history.redo(processor.getChain()))
+        rack.updateCards();
+}
+
+bool MidiFluxContent::keyPressed(const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+    const auto letter = juce::CharacterFunctions::toUpperCase((juce::juce_wchar) key.getKeyCode());
+    if (mods.isCommandDown() && !mods.isAltDown())
     {
-        if (undoHistory.undo(audioProcessor.getChain()))
-        {
-            header.updateUndoRedoButtons();
-            header.syncScaleBoxes();
-            scaleSequencer.rebuildBlockCards();
-            rack.rebuildCards();
-            return true;
-        }
+        if (letter == 'Z' && !mods.isShiftDown()) { undo(); return true; }
+        if (letter == 'Y' || letter == 'Z')       { redo(); return true; }
+        return false; // the DAW may want it
     }
-
-    // Ctrl+Y / Cmd+Y or Ctrl+Shift+Z for Redo
-    if ((key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Y' || key.getKeyCode() == 'y'))
-        || (key.getModifiers().isCommandDown() && key.getModifiers().isShiftDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')))
-    {
-        if (undoHistory.redo(audioProcessor.getChain()))
-        {
-            header.updateUndoRedoButtons();
-            header.syncScaleBoxes();
-            scaleSequencer.rebuildBlockCards();
-            rack.rebuildCards();
-            return true;
-        }
-    }
-
-    return false;
+    return keyboard.isVisible() && keyboard.typeKey(key);
 }
 
-void MidiFluxAudioProcessorEditor::paint(juce::Graphics& g)
+bool MidiFluxContent::keyStateChanged(bool) { return keyboard.releaseKeys(); }
+
+void MidiFluxContent::paint(juce::Graphics& g) { g.fillAll(Col::background); }
+
+void MidiFluxContent::resized()
 {
-    g.fillAll(juce::Colour(0xff0d1117));
+    auto area = getLocalBounds();
+    header.setBounds(area.removeFromTop(44));
+    if (timeline.isVisible())
+        timeline.setBounds(area.removeFromTop(58));
+    if (keyboard.isVisible())
+        keyboard.setBounds(area.removeFromBottom(68));
+    else
+        area.removeFromBottom(5);
+    auto row = area.removeFromBottom(MidiMonitorComponent::stripHeight + 4 + (monitor.rollShown ? MidiMonitorComponent::rollHeight : 0)).reduced(12, 0).withTrimmedBottom(4);
+    if (monitor.rollShown)
+        monitor.setBounds(row);
+    else
+        monitor.setBounds(row.withTrimmedRight(158));
+    dragTile.setBounds(row.removeFromBottom(MidiMonitorComponent::stripHeight).removeFromRight(monitor.rollShown ? 0 : 150).reduced(0, 2));
+    if (monitor.rollShown)
+        dragTile.setBounds(monitor.getBounds().removeFromBottom(MidiMonitorComponent::stripHeight).removeFromRight(150).reduced(0, 2));
+    dragTile.toFront(false);
+    rack.setBounds(area);
 }
+
+// ----------------------------------------------------------------------------------------------------
+
+MidiFluxAudioProcessorEditor::MidiFluxAudioProcessorEditor(MidiFluxAudioProcessor& p) : AudioProcessorEditor(&p), audioProcessor(p), content(p)
+{
+    setLookAndFeel(&look);
+    addAndMakeVisible(content);
+    content.sendLookAndFeelChange();
+    const int w = p.windowWidth.load(), h = p.windowHeight.load(); // before the limits change the size
+    setResizable(true, true);
+    setResizeLimits(744, 480, 2560, 1700);
+    setSize(w, h);
+}
+
+MidiFluxAudioProcessorEditor::~MidiFluxAudioProcessorEditor() { setLookAndFeel(nullptr); }
+
+void MidiFluxAudioProcessorEditor::paint(juce::Graphics& g) { g.fillAll(Col::background); }
 
 void MidiFluxAudioProcessorEditor::resized()
 {
-    auto bounds = getLocalBounds();
-
-    header.setBounds(bounds.removeFromTop(52));
-    if (scaleSequencerVisible)
-        scaleSequencer.setBounds(bounds.removeFromTop(86));
-    if (keyboardVisible)
-        virtualKeyboard.setBounds(bounds.removeFromBottom(82));
-    auto monitorRow = bounds.removeFromBottom(midiMonitor.isRollShown() ? 150 : 28);
-    midiDragTile.setBounds(monitorRow.removeFromRight(150).removeFromBottom(28));
-    midiMonitor.setBounds(monitorRow);
-    rack.setBounds(bounds);
+    // Everything grows with the window. A window of another shape gives the rack more room, not an empty border
+    const float scale = juce::jmin((float) getWidth() / (float) MidiFluxContent::width, (float) getHeight() / (float) MidiFluxContent::height);
+    if (scale <= 0.0f)
+        return;
+    content.setTransform(juce::AffineTransform::scale(scale));
+    content.setBounds(0, 0, (int) std::ceil((float) getWidth() / scale), (int) std::ceil((float) getHeight() / scale));
+    audioProcessor.windowWidth = getWidth();
+    audioProcessor.windowHeight = getHeight();
 }
 
 } // namespace MidiFlux

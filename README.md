@@ -2,9 +2,9 @@
 ### Developed by **mtyas** | VST3 • CLAP • AU • Standalone (Windows / macOS / Linux)
 
 [![Latest Release](https://img.shields.io/github/v/release/mtyas/MidiFlux?color=brightgreen&label=Download%20Release%20v1.0.0)](https://github.com/mtyas/MidiFlux/releases/latest)
-[![Presets](https://img.shields.io/badge/Presets-19%20Modular%20Blocks-purple.svg)](MANUAL.md#modular-blocks)
+[![Presets](https://img.shields.io/badge/Presets-19%20Modular%20Blocks-purple.svg)](MANUAL.md#6-the-19-modules)
 [![Format](https://img.shields.io/badge/Formats-VST3_%7C_CLAP_%7C_AU_%7C_Standalone-green.svg)](https://github.com/free-audio/clap)
-[![Tests](https://img.shields.io/badge/Tests-13%2F13%20Passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-26%20Suites-brightgreen.svg)]()
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20My%20Work-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/mtyas)
 
 ---
@@ -33,15 +33,15 @@ Instead of writing static piano roll notes by hand, MidiFlux provides a virtual 
 
 ### 🔍 Detailed Interface Breakdown
 
-| DAW-Synced Scale Progression Sequencer | Eurorack-Style Modular Processing Blocks |
+| The Timeline: Keys Along Your Song | Modules That Show What They Do |
 | :---: | :---: |
 | ![Scale Progression Sequencer](docs/images/midiflux_scale_sequencer.png) | ![Modular Rack Blocks](docs/images/midiflux_rack_blocks.png) |
-| *Automate dynamic musical scale changes (C Major $\to$ A Minor $\to$ F Lydian) across song measures, locked to host timeline PPQ.* | *Drag-and-drop modular cards with independent bypass, Series/Parallel routing, and dynamic parameter randomization.* |
+| *Blocks are as wide as they are long: drag their edges, move them, click a key or scale to change it. The line follows your DAW.* | *Every module draws what it does with your notes, live. Drag the round grips in the pictures to change it.* |
 
-| Virtual Keyboard & Real-Time MIDI Monitor | Live Performance Stream |
+| Keyboard & Note Monitor | Piano Roll |
 | :---: | :---: |
-| ![Virtual Keyboard & Monitor](docs/images/midiflux_keyboard_monitor.png) | ![Full Interface](docs/images/midiflux_screenshot.png) |
-| *88-key velocity-sensitive virtual keyboard with chord latch, alongside real-time input vs algorithmic output activity meters.* | *Compact high-density studio layout designed for seamless integration inside modern DAW instrument tracks.* |
+| ![Virtual Keyboard & Monitor](docs/images/midiflux_keyboard_monitor.png) | ![Piano roll](docs/images/midiflux_piano_roll.png) |
+| *All 88 keys show what comes in and what goes out, and can be played with the mouse or the computer's keys.* | *The last 8 seconds of what you played and what MidiFlux made of it. Drag the result into your DAW as a MIDI clip.* |
 
 ---
 
@@ -93,7 +93,7 @@ MidiFlux acts as the central conductor for the **MTYAS Audio Suite**, breathing 
 
 ### 1. 🎻 MidiFlux $\to$ TopModel (The Algorithmic Brain Feeding the Physical Body)
 - **Why It Pairs**: Physical modeling synthesizers respond to velocity and timing variations **exponentially better than static sample players**. A static MIDI note sequence creates monotonous acoustic excitation. But when notes hit a virtual string with subtle micro-timing variations and nuanced velocities, the mathematical collision friction changes on every single strike.
-- **Workflow**: Route MidiFlux into **TopModel**. Engage MidiFlux's **Humanizer** block (with subtle time jitter $\pm 8\text{ms}$ and velocity drift) and the **Scale Progression Sequencer**. The micro-timing offsets alter hammer contact duration, excitation position, and rosin friction in real time, yielding an organic, breathing acoustic performance that sounds like a living musician.
+- **Workflow**: Route MidiFlux into **TopModel**. Engage MidiFlux's **Humanizer** block (with a little *Time Jitter* and *Vel Jitter*) and the **Scale Progression Sequencer**. The micro-timing offsets alter hammer contact duration, excitation position, and rosin friction in real time, yielding an organic, breathing acoustic performance that sounds like a living musician.
 
 ### 2. 🎛️ MidiFlux $\to$ CrossMod (Polyphonic Voice Coupling)
 - **Why It Pairs**: CrossMod features inter-voice modulation topologies (*Root Driver*, *Cyclic Ring*) where voices modulate each other based on note pitch and order.
@@ -109,25 +109,25 @@ MidiFlux acts as the central conductor for the **MTYAS Audio Suite**, breathing 
 
 MidiFlux includes 19 specialized modules that can be arranged in any order:
 
-1. **Chord Generator**: Diatonic chord generator with drop-2, drop-3 voicings, inversions, and customizable strum delay.
-2. **Arpeggiator**: 8 directional patterns, octave ranges (1–4), note repeat, and chord-hold latch.
-3. **Euclidean Generator**: Algorithmic mathematical Euclidean rhythm generator ($K$ hits over $N$ steps).
-4. **Humanizer**: Micro-timing push/pull (-50% to +50%), random millisecond time jitter, and velocity humanization.
-5. **Mutator**: Generative pitch and velocity mutation with controlled probability.
-6. **Probability Gate**: Stochastic note passing with velocity scaling.
-7. **Scale Quantizer**: Quantizes incoming chromatic notes to 24 musical scales and modes.
-8. **Time Quantizer**: Rhythmic grid snapping with adjustable swing and strength.
-9. **Transpose**: Octave and semitone shifting with optional scale snap.
-10. **MIDI Delay**: Tempo-synchronized delay taps with up to **+200% crescendo feedback**.
-11. **Ratchet / Note Rolls**: High-speed burst subdivisions (2x to 8x) for trap rolls and glitch fills.
-12. **Harmonizer**: Dual-voice pitch harmonizer (3rds, 5ths, 7ths, octaves).
-13. **Key & Velocity Filter**: Splits keyboard ranges and velocity layers.
-14. **Transform**: Bipolar pitch and velocity mirror/inversion.
-15. **LFO / CC Modulator**: Tempo-synced MIDI CC modulation with 6 waveforms.
-16. **Pitch Mapper**: Custom arbitrary note-to-note mapping table.
-17. **Chord Follower**: Recognises the chord you hold and moves every other note onto it.
-18. **Voice Leading**: Moves each chord to the inversion closest to the one before.
-19. **Channel Spread**: Shares notes out over several MIDI channels.
+1. **[Probability](MANUAL.md#probability)**: Lets some notes through and holds others back, varies how hard they are played, and adds quiet ghost notes.
+2. **[Mutator](MANUAL.md#mutator)**: Changes some of the notes at random: another pitch, an octave jump, or a little late.
+3. **[Arpeggiator](MANUAL.md#arpeggiator)**: Plays the keys you hold one after the other, in time.
+4. **[Ratchet & Roll](MANUAL.md#ratchet--roll)**: Turns single notes into quick rolls.
+5. **[Euclidean Rhythms](MANUAL.md#euclidean-rhythms)**: Plays the keys you hold in a rhythm whose hits are spread as evenly as possible.
+6. **[Chord Generator](MANUAL.md#chord-generator)**: Turns each note into a chord.
+7. **[Scale Quantizer](MANUAL.md#scale-quantizer)**: Moves notes that are outside the scale onto it.
+8. **[Harmonizer](MANUAL.md#harmonizer)**: Adds one or two voices to every note.
+9. **[Transpose](MANUAL.md#transpose)**: Moves all notes up or down.
+10. **[Chord Follower](MANUAL.md#chord-follower)**: Listens to the chords you play in one place and moves all other notes onto them.
+11. **[Voice Leading](MANUAL.md#voice-leading)**: Puts each note of a new chord close to a note of the chord before, as a pianist would.
+12. **[Time Quantizer](MANUAL.md#time-quantizer)**: Moves notes onto the beat. Notes can only be delayed, not played early.
+13. **[Humanizer](MANUAL.md#humanizer)**: Makes notes less exact, like a person playing.
+14. **[MIDI Delay & Cascade](MANUAL.md#midi-delay--cascade)**: Repeats every note as echoes.
+15. **[Filter & Split](MANUAL.md#filter--split)**: Lets only notes through that are inside a range.
+16. **[Mapper](MANUAL.md#mapper)**: Reshapes how hard notes are played, and can turn one controller into another.
+17. **[Invert & Mirror](MANUAL.md#invert--mirror)**: Mirrors melodies: up becomes down.
+18. **[MIDI LFO](MANUAL.md#midi-lfo)**: Moves a controller up and down by itself.
+19. **[Channel Spread](MANUAL.md#channel-spread)**: Sends notes to several MIDI channels, so that they can play different instruments.
 
 ---
 

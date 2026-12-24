@@ -5,6 +5,7 @@
 #include "../Source/CrossMod/UI/EnvelopeGraph.h"
 #include "ABCompareTest.h"
 #include "PresetBoxTest.h"
+#include "CrossModWindowTest.h"
 #include <cmath>
 
 #include "../Source/CrossMod/DSP/CrossModVoice.h"
@@ -1540,8 +1541,8 @@ void testDrawnWavesInPlugin()
         setAndGet(p, CrossModIDs::modSlotSource(i), (float) ModSource::LFO1);
         setAndGet(p, CrossModIDs::modSlotDest(i), (float) ModDestination::VCAPan);
     }
-    TEST_ASSERT(addModRoute(p.getAPVTS(), ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The ninth route gets slot 9");
-    TEST_ASSERT(addModRoute(p.getAPVTS(), ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The same route is not added twice");
+    TEST_ASSERT(cm::Routes::connect(p.getAPVTS(), (int) ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The ninth route gets slot 9");
+    TEST_ASSERT(cm::Routes::connect(p.getAPVTS(), (int) ModSource::ModWheel, ModDestination::Osc1Pitch) == 8, "The same route is not added twice");
     setAndGet(p, CrossModIDs::modSlotAmount(8), 0.5f); // 12 semitones at full wheel
     auto wheel = renderNotes(p, { M::controllerEvent(1, 1, 127), on }, 80, 20);
     TEST_ASSERT(amountAt(wheel, 880.0) > 20.0 * amountAt(wheel, 440.0), "Slot 9 modulates");
@@ -1891,7 +1892,7 @@ static void testEnvelopeGraph()
     const juce::ScopedJuceInitialiser_GUI init;
     CrossModProcessor p;
     p.prepareToPlay(48000.0, 256);
-    EnvelopeGraph graph(p, 0, juce::Colours::white);
+    EnvelopeGraph graph(p, 0);
     graph.setBounds(0, 0, 196, 84);
     const auto value = [&](const juce::ParameterID& id) { return p.getAPVTS().getRawParameterValue(id.getParamID())->load(); };
     const auto drag = [&](int handle, juce::Point<float> by)
@@ -1951,6 +1952,8 @@ int main()
     std::cout << "\n--- Compare A and B ---\n";
     TEST_ASSERT(testABCompare<CrossModProcessor>() == 0, "Two versions of the sound");
     testPresetBox([](bool ok, const char* what) { TEST_ASSERT(ok, what); });
+    std::cout << "\n--- The window ---\n";
+    testCrossModWindow([](bool ok, const char* what) { TEST_ASSERT(ok, what); });
     testStereoSeparationAndWidth();
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();

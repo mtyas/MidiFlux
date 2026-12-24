@@ -1,63 +1,81 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include "../Engine/MidiChainProcessor.h"
 #include "BlockCardComponent.h"
+#include "../Common/MidiBlockFactory.h"
 
 namespace MidiFlux
 {
 
-class AddBlockCardComponent : public juce::Component
+/** All modules by name, ready to click or to drag into place */
+class ModulePalette : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    AddBlockCardComponent();
-    void paint(juce::Graphics& g) override;
-    void mouseUp(const juce::MouseEvent& e) override;
+    ModulePalette();
+    std::function<void(const juce::String& typeId)> onChoose;
+    juce::String message;
 
-    std::function<void(const juce::String&)> onBlockSelected;
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseMove(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override { hover(-1); }
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+
+    juce::Rectangle<int> getAreaOf(const juce::String& typeId) const;
 
 private:
-    void showAddMenu();
+    struct Entry { juce::String text, typeId, category; juce::Rectangle<int> area; };
+    std::vector<Entry> entries;
+    int hovered = -1;
+    void hover(int);
+    int find(juce::Point<int>) const;
 };
 
-class RackComponent : public juce::Component,
-                      private juce::AsyncUpdater,
-                      public juce::DragAndDropContainer,
-                      public juce::DragAndDropTarget
+/** The modules, in the order in which notes pass through them */
+class RackComponent : public juce::Component, public juce::DragAndDropTarget, private juce::AsyncUpdater, private Moving
 {
 public:
-    RackComponent(MidiChainProcessor& chain);
+    explicit RackComponent(MidiChainProcessor& chain);
     ~RackComponent() override;
 
-    void paint(juce::Graphics& g) override;
-    void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
-    void rebuildCards();
+    /** Matches the cards to the modules. Cards of modules that stay are kept */
+    void updateCards();
+    void showAddMenu(juce::Component& target);
 
-    // Drag and Drop Target implementation
-    bool isInterestedInDragSource(const SourceDetails& dragSourceDetails) override;
-    void itemDragMove(const SourceDetails& dragSourceDetails) override;
-    void itemDragExit(const SourceDetails& dragSourceDetails) override;
-    void itemDropped(const SourceDetails& dragSourceDetails) override;
+    bool isInterestedInDragSource(const SourceDetails&) override;
+    void itemDragMove(const SourceDetails&) override;
+    void itemDragExit(const SourceDetails&) override;
+    void itemDropped(const SourceDetails&) override;
 
-    std::function<void()> onStateMutated;
+    std::function<void(const juce::String& name)> onChanged;
+
+    const std::vector<std::unique_ptr<BlockCardComponent>>& getCards() const { return cards; }
+    ModulePalette& getPalette() { return palette; }
 
 private:
-    void handleAsyncUpdate() override { rebuildCards(); }
+    struct Content : juce::Component
+    {
+        explicit Content(RackComponent& r) : rack(r) {}
+        void paint(juce::Graphics&) override;
+        void paintOverChildren(juce::Graphics&) override;
+        RackComponent& rack;
+    };
 
-    MidiChainProcessor& chainProcessor;
+    void handleAsyncUpdate() override { updateCards(); }
+    void tick() override;
+    void place();
+    void add(const juce::String& typeId, int index);
+    void act(int index, BlockCardComponent::Action);
+    int findDropIndex(juce::Point<int>) const;
+    void changed(const juce::String& name = {}) { if (onChanged) onChanged(name); }
+
+    MidiChainProcessor& chain;
     juce::Viewport viewport;
-    std::unique_ptr<juce::Component> contentComponent;
-    std::vector<std::unique_ptr<BlockCardComponent>> cardComponents;
-    std::unique_ptr<AddBlockCardComponent> addCard;
-
-    int dragTargetInsertionIndex = -1;
-
-    int calculateDropIndex(int mouseX) const;
-    void handleMoveLeft(int index);
-    void handleMoveRight(int index);
-    void handleRemove(int index);
-    void handleAdd(const juce::String& typeId);
+    Content content { *this };
+    std::vector<std::unique_ptr<BlockCardComponent>> cards;
+    ModulePalette palette;
+    int dropIndex = -1;
 };
 
 } // namespace MidiFlux

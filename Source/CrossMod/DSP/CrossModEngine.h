@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <vector>
 #include <utility>
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -586,6 +587,11 @@ public:
         modMatrix.evaluate(masterSources, masterOffsets);
         if (stepDestination != ModDestination::None)
             ModMatrix::add(stepDestination, stepModulator.getCurrent() * stepAmount, masterOffsets);
+        for (size_t i = 0; i < shownOffsets.size(); ++i)
+            shownOffsets[i].store(getOffset(masterOffsets, static_cast<ModDestination>(i)), std::memory_order_relaxed);
+        for (size_t i = 0; i < shownSources.size(); ++i)
+            shownSources[i].store(masterSources.get(static_cast<ModSource>(i)), std::memory_order_relaxed);
+        shownCutoff.store(activeIndices.empty() ? 0.0f : voices[activeIndices.back()].getCurrentCutoff(), std::memory_order_relaxed);
 
         // Apply matrix offsets to all FX parameters
         float effModRate = std::clamp(modRate + masterOffsets.modFxRate, 0.05f, 15.0f);
@@ -615,6 +621,8 @@ public:
 
             lastMasterL = channelDataL[numSamples - 1];
             lastMasterR = channelDataR[numSamples - 1];
+            notePeak(0, buffer.getMagnitude(0, 0, numSamples));
+            notePeak(1, buffer.getMagnitude(1, 0, numSamples));
 
             // Record Post-FX stereo scope samples
             int recStart = (scopeWriteIdx - numSamples + SCOPE_BUFFER_SIZE) % SCOPE_BUFFER_SIZE;
@@ -638,6 +646,8 @@ public:
 
             lastMasterL = channelDataL[numSamples - 1];
             lastMasterR = lastMasterL;
+            for (int channel : { 0, 1 })
+                notePeak(channel, buffer.getMagnitude(0, 0, numSamples));
 
             int recStart = (scopeWriteIdx - numSamples + SCOPE_BUFFER_SIZE) % SCOPE_BUFFER_SIZE;
             for (int s = 0; s < numSamples; ++s)
@@ -648,6 +658,18 @@ public:
             }
         }
     }
+
+    /** What the matrix and the steps add to a destination, in its own units; for the newest voice */
+    float getShownOffset(ModDestination destination) const noexcept { return shownOffsets[(size_t) destination].load(std::memory_order_relaxed); }
+    float getShownSource(ModSource source) const noexcept { return shownSources[(size_t) source].load(std::memory_order_relaxed); }
+    float getShownStep() const noexcept { return stepModulator.getCurrent(); }
+    /** Where the filter of the newest voice is, or 0 when nothing plays */
+    float getShownCutoff() const noexcept { return shownCutoff.load(std::memory_order_relaxed); }
+    float getLfoPhase(int lfo) const noexcept { return lfo == 0 ? lfo1.getPhase() : lfo2.getPhase(); }
+    double getSampleRate() const noexcept { return currentSampleRate; }
+
+    /** The highest level since the last call */
+    float takePeak(int channel) noexcept { return peaks[(size_t) channel].exchange(0.0f, std::memory_order_relaxed); }
 
     void updateVoiceEnvelopeParameters(float ampA, float ampD, float ampS, float ampR,
                                        float filtA, float filtD, float filtS, float filtR,
@@ -722,6 +744,17 @@ private:
         std::array<int, NUM_VOICES> index {};
         size_t count = 0;
     };
+
+    std::array<std::atomic<float>, (size_t) ModDestination::Count> shownOffsets {};
+    std::array<std::atomic<float>, (size_t) ModSource::Count> shownSources {};
+    std::array<std::atomic<float>, 2> peaks {};
+    std::atomic<float> shownCutoff { 0.0f };
+    void notePeak(int channel, float level) noexcept
+    {
+        auto& peak = peaks[(size_t) channel];
+        if (level > peak.load(std::memory_order_relaxed))
+            peak.store(level, std::memory_order_relaxed);
+    }
 
     bool sustainPedal = false;
     std::array<std::array<bool, 128>, 17> sustainedNotes {};

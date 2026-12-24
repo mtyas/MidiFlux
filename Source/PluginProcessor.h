@@ -52,6 +52,10 @@ public:
 
     void triggerPanic();
 
+    // What the window looked like, saved with the project
+    std::atomic<int> windowWidth { 1240 }, windowHeight { 800 };
+    std::atomic<int> windowPanels { 4 }; // 1: timeline, 2: piano roll, 4: keyboard
+
 private:
     MidiChainProcessor chain;
     HostParameters hostParameters{ *this, chain };

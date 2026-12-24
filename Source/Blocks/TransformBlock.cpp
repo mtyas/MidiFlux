@@ -11,17 +11,19 @@ TransformBlock::TransformBlock()
 void TransformBlock::reset()
 {
     noteMap.clear();
+    endings.clear();
+    lastLength = 0;
 }
 
 void TransformBlock::allNotesOff(juce::MidiBuffer& outBuffer)
 {
-    for (auto const& [inKey, outKey] : noteMap)
-    {
-        int ch = (outKey >> 8) & 0xff;
-        int note = outKey & 0x7f;
-        outBuffer.addEvent(juce::MidiMessage::noteOff(ch, note), 0);
-    }
+    const auto end = [&](int outKey) { outBuffer.addEvent(juce::MidiMessage::noteOff((outKey >> 8) & 0xff, outKey & 0x7f), 0); };
+    for (auto const& [inKey, sounding] : noteMap)
+        end(sounding.outKey);
+    for (const auto& ending : endings)
+        end(ending.outKey);
     noteMap.clear();
+    endings.clear();
     MidiBlock::allNotesOff(outBuffer);
 }
 
@@ -34,7 +36,7 @@ const ParameterDefinition& TransformBlock::getParameterDef(int index) const
 {
     static const std::array<ParameterDefinition, 6> defs = {{
         { "invertPitch", "Invert Pitch", 0.0f, 1.0f, 1.0f, 1.0f, "", { "Off", "On" } },
-        { "pivotNote",   "Pivot Note",  24.0f, 96.0f, 60.0f, 1.0f, "", {} }, // Default 60 = C4
+        { "pivotNote",   "Pivot Note",  24.0f, 96.0f, 60.0f, 1.0f, "note", {} }, // Default 60 = C4
         { "snapScale",   "Scale Snap",  0.0f, 1.0f, 1.0f, 1.0f, "", { "Off", "On" } },
         { "invertVel",   "Invert Vel",  0.0f, 1.0f, 0.0f, 1.0f, "", { "Off", "On" } },
         { "octaveWrap",  "Octave Wrap", 0.0f, 3.0f, 0.0f, 1.0f, "", { "Off", "1 Octave", "2 Octaves", "3 Octaves" } },
@@ -84,6 +86,15 @@ void TransformBlock::processBlock(const juce::MidiBuffer& inputMidi,
     int wrapMode = static_cast<int>(std::round(octaveWrap));
     int wrapSpan = (wrapMode == 1) ? 12 : (wrapMode == 2 ? 24 : (wrapMode == 3 ? 36 : 127));
 
+    const auto forgetEnding = [this](auto&& matches)
+    {
+        size_t kept = 0;
+        for (const auto ending : endings)
+            if (!matches(ending))
+                endings[kept++] = ending;
+        endings.resize(kept);
+    };
+
     for (const auto metadata : inputMidi)
     {
         auto msg = metadata.getMessage();
@@ -124,7 +135,19 @@ void TransformBlock::processBlock(const juce::MidiBuffer& inputMidi,
             }
 
             int outKey = (ch << 8) | (finalNote & 0x7f);
-            noteMap[key] = outKey;
+            const auto now = sampleClock + samplePos;
+            if (auto* held = noteMap.find(key); held != noteMap.end())
+                forgetEnding([key](const Ending& e) { return e.inKey == key; });
+
+            // The same note may still be sounding, longer than its key was held: end it and strike it again
+            bool sounds = false;
+            forgetEnding([&](const Ending& e) { const bool same = e.inKey < 0 && e.outKey == outKey; sounds = sounds || same; return same; });
+            if (sounds)
+                outputMidi.addEvent(juce::MidiMessage::noteOff(ch, finalNote), samplePos);
+
+            noteMap[key] = { outKey, now, false };
+            if (gateScale < 0.99f && lastLength > 0)
+                endings.push_back({ now + juce::jmax<juce::int64>(1, static_cast<juce::int64>(static_cast<double>(lastLength) * gateScale)), outKey, key });
 
             outputMidi.addEvent(juce::MidiMessage::noteOn(ch, finalNote, finalVel), samplePos);
             triggerActivity();
@@ -134,10 +157,26 @@ void TransformBlock::processBlock(const juce::MidiBuffer& inputMidi,
             auto it = noteMap.find(key);
             if (it != noteMap.end())
             {
-                int outKey = it->second;
+                const auto sounding = it->second;
                 noteMap.erase(it);
-                int outNote = outKey & 0x7f;
-                outputMidi.addEvent(juce::MidiMessage::noteOff(ch, outNote, msg.getVelocity()), samplePos);
+                const auto now = sampleClock + samplePos;
+                // It may have been cut short, now or in an earlier buffer
+                bool cut = sounding.ended;
+                forgetEnding([&](const Ending& e)
+                {
+                    if (e.inKey != key) return false;
+                    if (e.time <= now && !cut)
+                    {
+                        outputMidi.addEvent(juce::MidiMessage::noteOff(ch, e.outKey & 0x7f), juce::jmax(0, static_cast<int>(e.time - sampleClock)));
+                        cut = true;
+                    }
+                    return true;
+                });
+                lastLength = juce::jmax<juce::int64>(1, now - sounding.start);
+                if (!cut && gateScale > 1.01f)
+                    endings.push_back({ now + static_cast<juce::int64>(static_cast<double>(lastLength) * (gateScale - 1.0f)), sounding.outKey, -1 });
+                else if (!cut)
+                    outputMidi.addEvent(juce::MidiMessage::noteOff(ch, sounding.outKey & 0x7f, msg.getVelocity()), samplePos);
             }
             else
             {
@@ -149,6 +188,19 @@ void TransformBlock::processBlock(const juce::MidiBuffer& inputMidi,
             outputMidi.addEvent(msg, samplePos);
         }
     }
+
+    // What ends in this buffer
+    const auto next = sampleClock + ctx.numSamples;
+    forgetEnding([&](const Ending& e)
+    {
+        if (e.time >= next)
+            return false;
+        outputMidi.addEvent(juce::MidiMessage::noteOff((e.outKey >> 8) & 0xff, e.outKey & 0x7f), juce::jmax(0, static_cast<int>(e.time - sampleClock)));
+        if (auto* held = e.inKey >= 0 ? noteMap.find(e.inKey) : noteMap.end(); held != noteMap.end())
+            held->second.ended = true;
+        return true;
+    });
+    sampleClock = next;
 }
 
 juce::String TransformBlock::getStatusDescription() const

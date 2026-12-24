@@ -1,7 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "../CrossModProcessor.h"
+#include "CrossModTools.h"
 
 /** Draw an oscillator's wave, frame by frame, or load one from a file */
 class WaveEditorComponent : public juce::Component, public juce::FileDragAndDropTarget
@@ -16,7 +16,7 @@ public:
             addAndMakeVisible(b);
         addAndMakeVisible(frameLabel);
         frameLabel.setJustificationType(juce::Justification::centred);
-        frameLabel.setColour(juce::Label::textColourId, juce::Colour(0xffe5dfd2));
+        frameLabel.setColour(juce::Label::textColourId, cm::Col::text);
 
         previousButton.onClick = [this] { showFrame(frame - 1); };
         nextButton.onClick = [this] { showFrame(frame + 1); };
@@ -70,21 +70,20 @@ public:
                                          safe->loadFile(fc.getResult());
                                  });
         };
-        addButton.setTooltip("Add a frame after this one. The WAVE knob morphs through the frames.");
+        addButton.setTooltip("Add a frame after this one. The WAVE knob morphs through the frames");
         removeButton.setTooltip("Remove this frame");
         loadButton.setTooltip("One cycle of up to 2048 samples, or a wavetable with 2048 samples per frame. You can also drop a file here.");
 
         updateLabel();
-        setSize(470, 270);
+        setSize(560, 320);
     }
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xff1b1d22));
+        g.fillAll(cm::Col::card);
         const auto area = getCanvas();
-        g.setColour(juce::Colour(0xff101216));
-        g.fillRoundedRectangle(area, 4.0f);
-        g.setColour(juce::Colour(0xff2d323b));
+        cm::Look::drawWell(g, area);
+        g.setColour(cm::Col::edge);
         for (int i = 1; i < 8; ++i)
             g.drawVerticalLine(juce::roundToInt(area.getX() + area.getWidth() * (float) i / 8.0f), area.getY(), area.getBottom());
         g.drawHorizontalLine(juce::roundToInt(area.getCentreY()), area.getX(), area.getRight());
@@ -101,23 +100,23 @@ public:
             g.setColour(colour);
             g.strokePath(path, juce::PathStrokeType(thickness));
         };
-        const auto accent = juce::Colour(oscillator == 0 ? 0xfff39c12 : 0xff29b6f6);
+        const auto accent = cm::Col::amber;
         if (frame + 1 < (int) wave.frames.size())
             draw(wave.frames[(size_t) frame + 1], accent.withAlpha(0.25f), 1.0f);
         draw(wave.frames[(size_t) frame], accent, 2.0f);
 
-        g.setColour(juce::Colour(0xff8c94a0));
-        g.setFont(juce::FontOptions(10.5f));
-        g.drawText(message, getLocalBounds().removeFromBottom(18).reduced(10, 0), juce::Justification::centredLeft);
+        g.setColour(cm::Col::muted);
+        g.setFont(juce::FontOptions(11.5f));
+        g.drawText(message, getLocalBounds().removeFromBottom(20).reduced(10, 0), juce::Justification::centredLeft);
     }
 
     void resized() override
     {
         auto top = getLocalBounds().reduced(8).removeFromTop(24);
-        useButton.setBounds(top.removeFromLeft(104));
+        useButton.setBounds(top.removeFromLeft(120));
         top.removeFromLeft(10);
-        previousButton.setBounds(top.removeFromLeft(24));
-        frameLabel.setBounds(top.removeFromLeft(46));
+        previousButton.setBounds(top.removeFromLeft(26));
+        frameLabel.setBounds(top.removeFromLeft(56));
         nextButton.setBounds(top.removeFromLeft(24));
         top.removeFromLeft(4);
         addButton.setBounds(top.removeFromLeft(24));
@@ -126,8 +125,8 @@ public:
         top.removeFromLeft(10);
         for (auto* b : { &shapeButton, &smoothButton, &loadButton })
         {
-            b->setBounds(top.removeFromLeft(58));
-            top.removeFromLeft(2);
+            b->setBounds(top.removeFromLeft(74));
+            top.removeFromLeft(3);
         }
     }
 
@@ -139,7 +138,7 @@ public:
     void filesDropped(const juce::StringArray& files, int, int) override { loadFile(juce::File(files[0])); }
 
 private:
-    juce::Rectangle<float> getCanvas() const { return getLocalBounds().reduced(8).withTrimmedTop(30).withTrimmedBottom(14).toFloat(); }
+    juce::Rectangle<float> getCanvas() const { return getLocalBounds().reduced(8).withTrimmedTop(30).withTrimmedBottom(16).toFloat(); }
     WaveFrames::Frame& current() { return wave.frames[(size_t) frame]; }
 
     void draw(juce::Point<float> position)

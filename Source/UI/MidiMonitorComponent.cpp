@@ -3,86 +3,117 @@
 namespace MidiFlux
 {
 
-MidiMonitorComponent::MidiMonitorComponent(MidiChainProcessor& chain)
-    : chainProcessor(chain)
+MidiMonitorComponent::MidiMonitorComponent()
 {
-    inputGlow.fill(0.0f);
-    outputGlow.fill(0.0f);
-    setTooltip("Notes coming in (blue) and going out (pink). Click for a piano roll");
-    startTimerHz(30);
+    setName("Notes");
+    setTitle("Notes");
+    setTooltip("The notes that come in and go out. Click to open or close a piano roll of the last seconds");
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
-MidiMonitorComponent::~MidiMonitorComponent()
+void MidiMonitorComponent::add(const std::vector<MidiActivityEvent>& events)
 {
-    stopTimer();
-}
-
-void MidiMonitorComponent::timerCallback()
-{
-    std::vector<MidiActivityEvent> events;
-    int count = chainProcessor.getPendingActivityEvents(events);
-
+    if (events.empty())
+        return;
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    for (const auto& ev : events)
+    for (const auto& e : events)
     {
-        addToRoll(ev, now);
-        int n = juce::jlimit(0, 127, ev.noteNumber);
-        if (ev.isOutput)
-        {
-            if (ev.isNoteOn) { outputGlow[n] = 1.0f; }
-        }
-        else
-        {
-            if (ev.isNoteOn) { inputGlow[n] = 1.0f; }
-        }
+        // Ends the note that sounds, also when it is struck again
+        for (auto& n : roll)
+            if (n.end < 0.0 && n.number == e.noteNumber && n.out == e.isOutput)
+                n.end = now;
+        if (e.isNoteOn && roll.size() < 2000)
+            roll.push_back({ e.noteNumber, e.isOutput, now, -1.0 });
+        auto& h = held[e.isOutput ? 1 : 0];
+        if (e.isNoteOn) h.insert(e.noteNumber);
+        else            h.erase(e.noteNumber);
     }
-
-    // Decay glow
-    bool needsRepaint = (count > 0);
-    for (int i = 0; i < 128; ++i)
-    {
-        if (inputGlow[i] > 0.05f) { inputGlow[i] *= 0.85f; needsRepaint = true; }
-        else inputGlow[i] = 0.0f;
-
-        if (outputGlow[i] > 0.05f) { outputGlow[i] *= 0.85f; needsRepaint = true; }
-        else outputGlow[i] = 0.0f;
-    }
-
-    const auto old = std::remove_if(roll.begin(), roll.end(), [now](const RollNote& n) { return n.end >= 0.0 && n.end < now - rollSeconds; });
-    needsRepaint |= rollShown && !roll.empty();
-    roll.erase(old, roll.end());
-
-    if (needsRepaint)
-        repaint();
+    for (int side = 0; side < 2; ++side)
+        if (!held[side].empty())
+        {
+            juce::StringArray list;
+            for (const int n : held[side])
+                list.add(ScaleTheory::noteName(n));
+            names[side] = list.size() > 12 ? list.joinIntoString("  ", 0, 12) + "  +" + juce::String(list.size() - 12) : list.joinIntoString("  ");
+            namesAge[side] = 0;
+        }
+    repaint();
 }
 
-void MidiMonitorComponent::addToRoll(const MidiActivityEvent& ev, double now)
+void MidiMonitorComponent::clear()
 {
-    // End the note that is sounding, also when it is struck again
+    held[0].clear();
+    held[1].clear();
     for (auto& n : roll)
-        if (n.end < 0.0 && n.number == ev.noteNumber && n.isOutput == ev.isOutput)
-            n.end = now;
-    if (ev.isNoteOn && roll.size() < 2000)
-        roll.push_back({ ev.noteNumber, ev.isOutput, now, -1.0 });
+        if (n.end < 0.0)
+            n.end = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    repaint();
+}
+
+void MidiMonitorComponent::tick()
+{
+    // Names stay for a moment after the keys are let go
+    for (int side = 0; side < 2; ++side)
+        if (held[side].empty() && names[side].isNotEmpty() && ++namesAge[side] > Ticker::rate)
+        {
+            names[side] = {};
+            repaint();
+        }
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const bool any = !roll.empty();
+    roll.erase(std::remove_if(roll.begin(), roll.end(), [now](const RollNote& n) { return n.end >= 0.0 && n.end < now - rollSeconds; }), roll.end());
+    if (rollShown && any)
+        repaint();
 }
 
 void MidiMonitorComponent::mouseUp(const juce::MouseEvent& e)
 {
-    if (!e.mouseWasDraggedSinceMouseDown())
-        setRollShown(!rollShown);
-}
-
-void MidiMonitorComponent::setRollShown(bool shouldBeShown)
-{
-    rollShown = shouldBeShown;
-    if (onToggleRoll)
+    if (!e.mouseWasDraggedSinceMouseDown() && onToggleRoll)
+    {
+        rollShown = !rollShown;
         onToggleRoll();
-    repaint();
+    }
 }
 
-void MidiMonitorComponent::paintRoll(juce::Graphics& g)
+void MidiMonitorComponent::paint(juce::Graphics& g)
 {
-    const auto area = getLocalBounds().toFloat().withTrimmedLeft(36.0f).reduced(4.0f);
+    auto area = getLocalBounds().toFloat();
+    auto strip = area.removeFromBottom((float) stripHeight).reduced(0.0f, 2.0f);
+    if (rollShown)
+        paintRoll(g, area.withTrimmedBottom(2.0f));
+
+    g.setColour(Col::well);
+    g.fillRoundedRectangle(strip, 4.0f);
+    g.setColour(Col::edge);
+    g.drawRoundedRectangle(strip.reduced(0.5f), 4.0f, 1.0f);
+    juce::Path arrow;
+    const auto c = juce::Point<float>(strip.getX() + 13.0f, strip.getCentreY());
+    const float up = rollShown ? 1.0f : -1.0f;
+    arrow.startNewSubPath(c.x - 4.0f, c.y - 2.0f * up);
+    arrow.lineTo(c.x, c.y + 2.0f * up);
+    arrow.lineTo(c.x + 4.0f, c.y - 2.0f * up);
+    g.setColour(isMouseOver() ? Col::text : Col::muted);
+    g.strokePath(arrow, juce::PathStrokeType(1.5f));
+    strip.removeFromLeft(26.0f);
+    for (int side = 0; side < 2; ++side)
+    {
+        auto half = side == 0 ? strip.removeFromLeft(strip.getWidth() * 0.4f) : strip;
+        g.setColour(side == 0 ? Col::input : Col::accent);
+        g.setFont(Look::bold(11.0f));
+        g.drawText(side == 0 ? "In" : "Out", half.removeFromLeft(side == 0 ? 20.0f : 28.0f), juce::Justification::centredLeft, false);
+        g.setColour(held[side].empty() ? Col::muted : Col::text);
+        g.setFont(Look::plain(12.0f));
+        g.drawFittedText(names[side], half.toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+    }
+}
+
+void MidiMonitorComponent::paintRoll(juce::Graphics& g, juce::Rectangle<float> area)
+{
+    g.setColour(Col::well);
+    g.fillRoundedRectangle(area, 4.0f);
+    g.setColour(Col::edge);
+    g.drawRoundedRectangle(area.reduced(0.5f), 4.0f, 1.0f);
+    area = area.reduced(4.0f).withTrimmedLeft(26.0f);
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
 
     int low = 127, high = 0;
@@ -96,84 +127,31 @@ void MidiMonitorComponent::paintRoll(juce::Graphics& g)
     // Whole octaves, at least two, so the view does not jump about
     low = juce::jmax(0, low / 12 * 12 - (high - low < 12 ? 12 : 0));
     high = juce::jmax(low + 24, (high / 12 + 1) * 12);
-    const float rowHeight = area.getHeight() / static_cast<float>(high - low);
-
+    const float row = area.getHeight() / (float) (high - low);
     for (int octave = low; octave < high; octave += 12)
     {
-        const float y = area.getBottom() - static_cast<float>(octave - low) * rowHeight;
-        g.setColour(juce::Colour(0xff30363d));
-        g.drawHorizontalLine(juce::roundToInt(y) - 1, area.getX(), area.getRight());
-        g.setColour(juce::Colour(0xff8b949e));
-        g.setFont(juce::FontOptions(9.0f));
-        g.drawText("C" + juce::String(octave / 12 - 1), juce::Rectangle<float>(6.0f, y - 11.0f, 26.0f, 10.0f), juce::Justification::centredRight);
+        const float y = area.getBottom() - (float) (octave - low) * row;
+        g.setColour(Col::edge);
+        g.fillRect(area.getX(), y - 1.0f, area.getWidth(), 1.0f);
+        g.setColour(Col::muted);
+        g.setFont(Look::plain(10.0f));
+        g.drawText("C" + juce::String(octave / 12 - 1), juce::Rectangle<float>(area.getX() - 28.0f, y - 12.0f, 24.0f, 11.0f), juce::Justification::centredRight, false);
     }
-
-    g.saveState();
-    g.reduceClipRegion(area.toNearestInt());
-    for (const bool output : { false, true })
+    const auto xOf = [&](double time) { return area.getRight() - (float) ((now - time) / rollSeconds) * area.getWidth(); };
+    for (const bool out : { false, true })
         for (const auto& n : roll)
         {
-            if (n.isOutput != output)
+            if (n.out != out)
                 continue;
-            const auto xAt = [&](double t) { return area.getRight() - static_cast<float>((now - t) / rollSeconds) * area.getWidth(); };
-            const float x = xAt(n.start), right = n.end < 0.0 ? area.getRight() : xAt(n.end);
-            auto bar = juce::Rectangle<float>(x, area.getBottom() - static_cast<float>(n.number - low + 1) * rowHeight, juce::jmax(2.0f, right - x), juce::jmax(2.0f, rowHeight));
-            g.setColour(output ? juce::Colour(0xffec4899) : juce::Colour(0xff00e5ff).withAlpha(0.8f));
-            if (output) bar = bar.reduced(0.0f, bar.getHeight() * 0.15f);
-            g.fillRect(bar);
+            const float from = juce::jmax(area.getX(), xOf(n.start)), to = n.end < 0.0 ? area.getRight() : xOf(n.end);
+            if (to < area.getX())
+                continue;
+            const float h = juce::jlimit(2.5f, 7.0f, row);
+            const auto bar = juce::Rectangle<float>(from, area.getBottom() - ((float) (n.number - low) + 0.5f) * row - h * 0.5f, juce::jmax(2.0f, to - from), h);
+            g.setColour((out ? Col::accent : Col::input).withAlpha(out ? 0.9f : 0.6f));
+            // What comes in is drawn a little larger, so that it can be seen behind what goes out
+            g.fillRoundedRectangle(out ? bar : bar.expanded(0.0f, 1.5f), 1.5f);
         }
-    g.restoreState();
-}
-
-void MidiMonitorComponent::paint(juce::Graphics& g)
-{
-    auto bounds = getLocalBounds().toFloat();
-
-    // Dark bar background
-    g.setColour(juce::Colour(0xff161b22));
-    g.fillRoundedRectangle(bounds, 4.0f);
-    g.setColour(juce::Colour(0xff30363d));
-    g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
-
-    if (rollShown)
-    {
-        paintRoll(g);
-        return;
-    }
-
-    // Labels
-    g.setFont(juce::FontOptions("Segoe UI", 10.5f, juce::Font::bold));
-    g.setColour(juce::Colour(0xff00e5ff));
-    g.drawText("IN", 8, 2, 24, (int)bounds.getHeight() / 2, juce::Justification::centredLeft);
-
-    g.setColour(juce::Colour(0xffa855f7));
-    g.drawText("OUT", 8, (int)bounds.getHeight() / 2, 24, (int)bounds.getHeight() / 2, juce::Justification::centredLeft);
-
-    float startX = 36.0f;
-    float availW = bounds.getWidth() - startX - 10.0f;
-    float slotW = availW / 128.0f;
-    float halfH = bounds.getHeight() * 0.5f;
-
-    // Draw input activity line
-    for (int n = 0; n < 128; ++n)
-    {
-        float x = startX + n * slotW;
-        if (inputGlow[n] > 0.01f)
-        {
-            g.setColour(juce::Colour(0xff00e5ff).withAlpha(inputGlow[n]));
-            g.fillRect(x, 3.0f, std::max(1.5f, slotW), halfH - 4.0f);
-        }
-
-        if (outputGlow[n] > 0.01f)
-        {
-            g.setColour(juce::Colour(0xffec4899).withAlpha(outputGlow[n]));
-            g.fillRect(x, halfH + 1.0f, std::max(1.5f, slotW), halfH - 4.0f);
-        }
-    }
-}
-
-void MidiMonitorComponent::resized()
-{
 }
 
 } // namespace MidiFlux

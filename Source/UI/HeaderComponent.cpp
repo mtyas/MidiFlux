@@ -1,480 +1,316 @@
 #include "HeaderComponent.h"
-#include "../Common/ScaleTheory.h"
 
 namespace MidiFlux
 {
 
-HeaderComponent::HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& history)
-    : chainProcessor(chain), undoHistory(history)
+void HeaderComponent::setUpButton(juce::Button& b, const juce::String& title, const juce::String& help)
 {
-    // Logo & title
-    titleLabel.setFont(juce::FontOptions(15.0f, juce::Font::bold));
-    titleLabel.setColour(juce::Label::textColourId, juce::Colour(0xff00e5ff));
-    addAndMakeVisible(titleLabel);
-
-    subtitleLabel.setFont(juce::FontOptions(8.5f));
-    subtitleLabel.setColour(juce::Label::textColourId, juce::Colour(0xff8b949e));
-    addAndMakeVisible(subtitleLabel);
-
-    // Undo / Redo
-    undoBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    undoBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6edf3));
-    undoBtn.setTooltip("Undo last rack action (Ctrl+Z)");
-    undoBtn.onClick = [this]() {
-        if (undoHistory.undo(chainProcessor))
-        {
-            updateUndoRedoButtons();
-            syncScaleBoxes();
-            if (onRackNeedsRefresh)
-                onRackNeedsRefresh();
-        }
-    };
-    addAndMakeVisible(undoBtn);
-
-    redoBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    redoBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6edf3));
-    redoBtn.setTooltip("Redo last rack action (Ctrl+Y)");
-    redoBtn.onClick = [this]() {
-        if (undoHistory.redo(chainProcessor))
-        {
-            updateUndoRedoButtons();
-            syncScaleBoxes();
-            if (onRackNeedsRefresh)
-                onRackNeedsRefresh();
-        }
-    };
-    addAndMakeVisible(redoBtn);
-
-    undoHistory.onHistoryChanged = [this]() {
-        updateUndoRedoButtons();
-    };
-    updateUndoRedoButtons();
-
-    // Keyboard Toggle button
-    kbdToggleBtn.setClickingTogglesState(true);
-    kbdToggleBtn.setToggleState(true, juce::dontSendNotification);
-    kbdToggleBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    kbdToggleBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff00e5ff).withAlpha(0.25f));
-    kbdToggleBtn.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff00e5ff));
-    kbdToggleBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff8b949e));
-    kbdToggleBtn.setTooltip("Show / Hide On-Screen Keyboard");
-    kbdToggleBtn.onClick = [this]() {
-        if (onToggleKeyboard)
-            onToggleKeyboard();
-    };
-    addAndMakeVisible(kbdToggleBtn);
-
-    // Global scale controls
-    scaleLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    scaleLabel.setColour(juce::Label::textColourId, juce::Colour(0xff8b949e));
-    addAndMakeVisible(scaleLabel);
-
-    // Scale Sequencer toggle button
-    seqToggleBtn.setClickingTogglesState(true);
-    seqToggleBtn.setToggleState(false, juce::dontSendNotification);
-    seqToggleBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    seqToggleBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff00e5ff).withAlpha(0.35f));
-    seqToggleBtn.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff00e5ff));
-    seqToggleBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff8b949e));
-    seqToggleBtn.setTooltip("Toggle Global Scale & Song Progression Sequencer");
-    seqToggleBtn.onClick = [this]() {
-        if (onToggleScaleSequencer)
-            onToggleScaleSequencer();
-    };
-    addAndMakeVisible(seqToggleBtn);
-
-    setupScales();
-    setupPresets();
-
-    // File Save & Load buttons
-    savePresetBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    savePresetBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6edf3));
-    savePresetBtn.setTooltip("Save, overwrite, or manage presets");
-    savePresetBtn.onClick = [this]() { showSavePresetMenu(); };
-    addAndMakeVisible(savePresetBtn);
-
-    loadPresetBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    loadPresetBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6edf3));
-    loadPresetBtn.setTooltip("Load a preset file from disk");
-    loadPresetBtn.onClick = [this]() { loadPresetFromFile(); };
-    addAndMakeVisible(loadPresetBtn);
-
-    // Randomize all button
-    randomAllBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    randomAllBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6edf3));
-    randomAllBtn.setTooltip("Randomize rack modules and parameters");
-    randomAllBtn.onClick = [this]() {
-        chainProcessor.randomizeRack(true);
-        if (onRackNeedsRefresh)
-            onRackNeedsRefresh();
-        if (onStateChanged)
-            onStateChanged();
-    };
-    addAndMakeVisible(randomAllBtn);
-
-    // Repeatable randomness
-    lockBtn.setClickingTogglesState(true);
-    lockBtn.setToggleState(chainProcessor.isRandomLocked(), juce::dontSendNotification);
-    lockBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    lockBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff0e7490));
-    lockBtn.setTooltip("Lock the random choices: each bar of the song sounds the same every time you play it.\nTurn it off and on again for another variation");
-    lockBtn.onClick = [this]() {
-        chainProcessor.setRandomLocked(lockBtn.getToggleState());
-        if (onStateChanged)
-            onStateChanged();
-    };
-    addAndMakeVisible(lockBtn);
-
-    mpeBtn.setClickingTogglesState(true);
-    mpeBtn.setToggleState(chainProcessor.isMpe(), juce::dontSendNotification);
-    mpeBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    mpeBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff0e7490));
-    mpeBtn.setTooltip("For MPE controllers: every note goes out on a channel of its own,\nwith the bend, pressure and slide of the key it came from");
-    mpeBtn.onClick = [this]() { chainProcessor.setMpe(mpeBtn.getToggleState()); };
-    addAndMakeVisible(mpeBtn);
-
-    // Master Bypass button
-    bypassBtn.setClickingTogglesState(true);
-    bypassBtn.setToggleState(chainProcessor.isMasterBypassed(), juce::dontSendNotification);
-    bypassBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    bypassBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xfff85149));
-    bypassBtn.setTooltip("Bypass the entire MIDI rack");
-    bypassBtn.onClick = [this]() {
-        chainProcessor.setMasterBypassed(bypassBtn.getToggleState());
-    };
-    addAndMakeVisible(bypassBtn);
-
-    // Panic button
-    panicBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff842029));
-    panicBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffff7b72));
-    panicBtn.setTooltip("Send All Notes Off to all 16 MIDI channels");
-    panicBtn.onClick = [this]() {
-        if (onPanicTriggered)
-            onPanicTriggered();
-    };
-    addAndMakeVisible(panicBtn);
-
-    startTimerHz(15);
+    b.setTitle(title);
+    b.setTooltip(help);
+    b.setWantsKeyboardFocus(false);
+    addAndMakeVisible(b);
 }
 
-void HeaderComponent::timerCallback()
+HeaderComponent::HeaderComponent(MidiChainProcessor& c, UndoHistoryManager& h) : chain(c), history(h)
 {
-    if (!rootKeyBox.isPopupActive() && !scaleTypeBox.isPopupActive())
-        syncScaleBoxes();
-    bypassBtn.setToggleState(chainProcessor.isMasterBypassed(), juce::dontSendNotification);
-    lockBtn.setToggleState(chainProcessor.isRandomLocked(), juce::dontSendNotification);
-    mpeBtn.setToggleState(chainProcessor.isMpe(), juce::dontSendNotification);
-}
+#if JUCE_MAC
+    const juce::String command = "Cmd";
+#else
+    const juce::String command = "Ctrl";
+#endif
+    for (auto* b : { &undo, &redo, &previous, &next, &dice })
+    {
+        b->setWantsKeyboardFocus(false);
+        addAndMakeVisible(b);
+    }
+    undo.setTooltip("Undo (" + command + "+Z)");
+    redo.setTooltip("Redo (" + command + "+Shift+Z)");
+    undo.onClick = [this] { onUndo(); };
+    redo.onClick = [this] { onRedo(); };
 
-HeaderComponent::~HeaderComponent()
-{
-    // The processor outlives this window: don't leave it calling into a deleted component
-    undoHistory.onHistoryChanged = nullptr;
-}
-
-void HeaderComponent::updateUndoRedoButtons()
-{
-    undoBtn.setEnabled(undoHistory.canUndo());
-    redoBtn.setEnabled(undoHistory.canRedo());
-}
-
-void HeaderComponent::syncScaleBoxes()
-{
-    rootKeyBox.setSelectedId(chainProcessor.getGlobalRootKey() + 1, juce::dontSendNotification);
-    scaleTypeBox.setSelectedId(chainProcessor.getGlobalScaleType() + 1, juce::dontSendNotification);
-}
-
-void HeaderComponent::setupScales()
-{
-    rootKeyBox.setJustificationType(juce::Justification::centred);
     for (int k = 0; k < 12; ++k)
-        rootKeyBox.addItem(juce::String(ScaleTheory::getNoteName(k)), k + 1);
+        key.addItem(ScaleTheory::getNoteName(k), k + 1);
+    for (int i = 0; i < (int) ScaleTheory::getAllScales().size(); ++i)
+        scale.addItem(ScaleTheory::getScaleDef(i).name, i + 1);
+    key.setTitle("Key");
+    scale.setTitle("Scale");
+    key.setTooltip("The key that the modules work in. While the timeline is on, its keys are used instead");
+    scale.setTooltip("The scale that the modules work in. While the timeline is on, its scales are used instead");
+    key.onChange = [this] { chain.setGlobalRootKey(key.getSelectedId() - 1); onChanged(); };
+    scale.onChange = [this] { chain.setGlobalScaleType(scale.getSelectedId() - 1); onChanged(); };
+    key.onMenu = [this] { learnMenu(key, "Key", "global:rootKey"); };
+    scale.onMenu = [this] { learnMenu(scale, "Scale", "global:scaleType"); };
+    for (auto* b : { &key, &scale })
+    {
+        b->setWantsKeyboardFocus(false);
+        addAndMakeVisible(b);
+    }
+    timeline.setClickingTogglesState(true);
+    setUpButton(timeline, "Timeline", "Shows the timeline, which changes the key along your song");
 
-    rootKeyBox.setSelectedId(chainProcessor.getGlobalRootKey() + 1, juce::dontSendNotification);
-    rootKeyBox.onChange = [this]() {
-        chainProcessor.setGlobalRootKey(rootKeyBox.getSelectedId() - 1);
-        if (onStateChanged)
-            onStateChanged();
-    };
-    addAndMakeVisible(rootKeyBox);
+    presets.setTitle("Preset");
+    presets.setTooltip("Opens the list of presets, where you can search and mark favourites");
+    presets.setWantsKeyboardFocus(false);
+    addAndMakeVisible(presets);
+    previous.onClick = [this] { stepPreset(-1); };
+    next.onClick = [this] { stepPreset(1); };
+    listPresets();
+    setUpButton(file, "Preset file", "Save, load or remove presets");
+    file.onClick = [this] { showPresetMenu(); };
 
-    const auto& scales = ScaleTheory::getAllScales();
-    for (size_t i = 0; i < scales.size(); ++i)
-        scaleTypeBox.addItem(scales[i].name, static_cast<int>(i + 1));
-
-    scaleTypeBox.setSelectedId(chainProcessor.getGlobalScaleType() + 1, juce::dontSendNotification);
-    scaleTypeBox.onChange = [this]() {
-        chainProcessor.setGlobalScaleType(scaleTypeBox.getSelectedId() - 1);
-        if (onStateChanged)
-            onStateChanged();
-    };
-    addAndMakeVisible(scaleTypeBox);
+    setUpButton(add, "Add module", "Adds a module at the end of the rack");
+    add.onClick = [this] { onAddModule(add); };
+    dice.onClick = [this] { chain.randomizeRack(true); chain.setPresetName("Random rack"); onChanged(); };
+    lock.setClickingTogglesState(true);
+    setUpButton(lock, "Lock", "Locks the random choices, so that each bar of the song sounds the same every time. Switch it off and on again for another variation");
+    lock.onClick = [this] { chain.setRandomLocked(lock.getToggleState()); onChanged(); };
+    mpe.setClickingTogglesState(true);
+    setUpButton(mpe, "MPE", "For MPE controllers: every note goes out on a channel of its own, with the bend, pressure and slide of the key it came from");
+    mpe.onClick = [this] { chain.setMpe(mpe.getToggleState()); };
+    keyboard.setClickingTogglesState(true);
+    setUpButton(keyboard, "Keys", "Shows the keyboard");
+    bypass.setClickingTogglesState(true);
+    bypass.setColour(juce::TextButton::buttonOnColourId, Col::red);
+    setUpButton(bypass, "Bypass", "Passes all notes through unchanged");
+    bypass.onClick = [this] { chain.setMasterBypassed(bypass.getToggleState()); };
+    setUpButton(panic, "Panic", "Ends all notes that hang");
+    panic.onClick = [this] { onPanic(); };
+    tick();
 }
 
-void HeaderComponent::setupPresets()
+void HeaderComponent::tick()
 {
-    presetLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    presetLabel.setColour(juce::Label::textColourId, juce::Colour(0xff8b949e));
-    addAndMakeVisible(presetLabel);
-
-    refreshPresetList();
-
-    prevPresetBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    prevPresetBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6edf3));
-    prevPresetBtn.setTooltip("Previous preset");
-    prevPresetBtn.onClick = [this]() {
-        int cur = presetBox.getSelectedId();
-        if (cur > 1) presetBox.setSelectedId(cur - 1);
-        else presetBox.setSelectedId(presetBox.getNumItems());
-    };
-    addAndMakeVisible(prevPresetBtn);
-
-    nextPresetBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
-    nextPresetBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe6edf3));
-    nextPresetBtn.setTooltip("Next preset");
-    nextPresetBtn.onClick = [this]() {
-        int cur = presetBox.getSelectedId();
-        if (cur < presetBox.getNumItems()) presetBox.setSelectedId(cur + 1);
-        else presetBox.setSelectedId(1);
-    };
-    addAndMakeVisible(nextPresetBtn);
+    undo.setEnabled(history.canUndo());
+    redo.setEnabled(history.canRedo());
+    if (!key.isPopupActive())
+        key.setSelectedId(chain.getGlobalRootKey() + 1, juce::dontSendNotification);
+    if (!scale.isPopupActive())
+        scale.setSelectedId(chain.getGlobalScaleType() + 1, juce::dontSendNotification);
+    const bool followed = chain.getScaleProgression().isEnabled();
+    for (auto* b : { &key, &scale })
+        if (const float a = followed ? 0.4f : 1.0f; a != b->getAlpha())
+            b->setAlpha(a);
+    lock.setToggleState(chain.isRandomLocked(), juce::dontSendNotification);
+    mpe.setToggleState(chain.isMpe(), juce::dontSendNotification);
+    bypass.setToggleState(chain.isMasterBypassed(), juce::dontSendNotification);
+    if (chain.getPresetName() != shownPreset)
+        showPresetName();
+    const auto now = chain.getMidiLearnManager().isLearning() ? chain.getMidiLearnManager().getLearningParamID() : juce::String();
+    if (now != learning)
+    {
+        learning = now;
+        repaint();
+    }
 }
 
-void HeaderComponent::refreshPresetList()
+// Presets --------------------------------------------------------------------------------------------
+
+void HeaderComponent::listPresets()
 {
-    int selected = presetBox.getSelectedId();
-    presetBox.clear(juce::dontSendNotification);
-    auto& presets = PresetManager::getPresets();
-    for (size_t i = 0; i < presets.size(); ++i)
-        presetBox.addItem(presets[i].name, static_cast<int>(i + 1));
-
-    if (selected >= 1 && selected <= static_cast<int>(presets.size()))
-        presetBox.setSelectedId(selected, juce::dontSendNotification);
-    else if (!presets.empty())
-        presetBox.setSelectedId(1, juce::dontSendNotification);
-
-    presetBox.onChange = [this]() {
-        int idx = presetBox.getSelectedId() - 1;
-        PresetManager::applyPreset(chainProcessor, idx);
-        syncScaleBoxes();
-        if (onRackNeedsRefresh)
-            onRackNeedsRefresh();
-        if (onStateChanged)
-            onStateChanged();
-    };
-    addAndMakeVisible(presetBox);
+    presets.clear(juce::dontSendNotification);
+    const auto& all = PresetManager::getPresets();
+    for (int i = 0; i < (int) all.size(); ++i)
+        presets.addItem(all[(size_t) i].name, i + 1);
+    presets.onChange = [this] { if (presets.getSelectedId() > 0) choosePreset(presets.getSelectedId() - 1); };
+    showPresetName();
 }
 
-void HeaderComponent::showSavePresetMenu()
+int HeaderComponent::findPreset() const
 {
-    juce::PopupMenu m;
-    int currentIdx = presetBox.getSelectedId() - 1;
-    auto& presets = PresetManager::getPresets();
-    juce::String curName = (currentIdx >= 0 && currentIdx < static_cast<int>(presets.size()))
-                               ? presets[currentIdx].name : "Current";
-
-    m.addItem(1, "Overwrite Preset '" + curName + "'");
-    m.addItem(2, "Save as New Preset...");
-    m.addItem(3, "Save to File (.midiflux)...");
-    m.addSeparator();
-    m.addItem(4, "Delete Preset '" + curName + "'");
-    m.addItem(5, "Reset All Presets to Factory Defaults");
-
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&savePresetBtn),
-        [this, currentIdx](int result) {
-            if (result == 1)
-            {
-                PresetManager::saveCurrentPreset(currentIdx, chainProcessor.getState());
-            }
-            else if (result == 2)
-            {
-                promptSaveNewPreset();
-            }
-            else if (result == 3)
-            {
-                savePresetToFile();
-            }
-            else if (result == 4)
-            {
-                PresetManager::deletePreset(currentIdx);
-                refreshPresetList();
-            }
-            else if (result == 5)
-            {
-                PresetManager::resetToFactoryDefaults();
-                refreshPresetList();
-                if (onRackNeedsRefresh) onRackNeedsRefresh();
-            }
-        });
+    const auto& all = PresetManager::getPresets();
+    const auto name = chain.getPresetName();
+    for (int i = 0; i < (int) all.size(); ++i)
+        if (all[(size_t) i].name == name)
+            return i;
+    return -1;
 }
 
-void HeaderComponent::promptSaveNewPreset()
+void HeaderComponent::showPresetName()
 {
-    auto* aw = new juce::AlertWindow("Save New Preset", "Enter a name for this preset:", juce::AlertWindow::NoIcon);
-    aw->addTextEditor("presetName", "My Preset", "Preset Name:");
-    aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    shownPreset = chain.getPresetName();
+    if (const int i = findPreset(); i >= 0)
+        presets.setSelectedId(i + 1, juce::dontSendNotification);
+    else
+    {
+        presets.setSelectedId(0, juce::dontSendNotification);
+        presets.setText(shownPreset.isNotEmpty() ? shownPreset : juce::String("Choose a preset"), juce::dontSendNotification);
+    }
+}
 
-    aw->enterModalState(true, juce::ModalCallbackFunction::create([this, aw](int result) {
-        if (result == 1)
-        {
-            auto name = aw->getTextEditorContents("presetName").trim();
-            if (name.isNotEmpty())
-            {
-                PresetManager::addPreset(name, chainProcessor.getState());
-                refreshPresetList();
-                presetBox.setSelectedId(presetBox.getNumItems(), juce::dontSendNotification);
-            }
-        }
-        delete aw;
+void HeaderComponent::choosePreset(int index)
+{
+    PresetManager::applyPreset(chain, index);
+    onChanged();
+}
+
+void HeaderComponent::stepPreset(int by)
+{
+    if (const int count = (int) PresetManager::getPresets().size(); count > 0)
+    {
+        const int now = findPreset();
+        choosePreset(now < 0 ? (by > 0 ? 0 : count - 1) : (now + by + count) % count);
+    }
+}
+
+void HeaderComponent::showPresetMenu()
+{
+    const juce::Component::SafePointer<HeaderComponent> safe(this);
+    const int index = findPreset();
+    const auto name = chain.getPresetName();
+    const auto then = [safe](void (HeaderComponent::*f)()) { return [safe, f] { if (safe != nullptr) (safe.getComponent()->*f)(); }; };
+    juce::PopupMenu menu;
+    menu.addItem(juce::String::fromUTF8("Save as new preset\xe2\x80\xa6"), then(&HeaderComponent::askForName));
+    menu.addItem(index >= 0 ? "Save over \"" + name + "\"" : juce::String("Save over this preset"), index >= 0, false, [safe, index]
+    {
+        if (safe != nullptr)
+            PresetManager::saveCurrentPreset(index, safe->chain.getState());
+    });
+    menu.addItem(index >= 0 ? "Delete \"" + name + "\"" : juce::String("Delete this preset"), index >= 0, false, [safe, index]
+    {
+        if (safe == nullptr)
+            return;
+        PresetManager::deletePreset(index);
+        safe->listPresets();
+    });
+    menu.addSeparator();
+    menu.addItem(juce::String::fromUTF8("Save to a file\xe2\x80\xa6"), then(&HeaderComponent::savePresetFile));
+    menu.addItem(juce::String::fromUTF8("Load from a file\xe2\x80\xa6"), then(&HeaderComponent::loadPresetFile));
+    menu.addSeparator();
+    juce::PopupMenu sure;
+    sure.addItem("Yes, and remove my own presets", [safe]
+    {
+        PresetManager::resetToFactoryDefaults();
+        if (safe != nullptr)
+            safe->listPresets();
+    });
+    menu.addSubMenu("Bring back the factory presets", sure);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(file));
+}
+
+void HeaderComponent::askForName()
+{
+    auto* window = new juce::AlertWindow("Save preset", "Name of the preset:", juce::MessageBoxIconType::NoIcon, this);
+    window->setLookAndFeel(&getLookAndFeel());
+    window->addTextEditor("name", "My preset");
+    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    const juce::Component::SafePointer<HeaderComponent> safe(this);
+    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
+    {
+        const std::unique_ptr<juce::AlertWindow> gone(window);
+        const auto name = window->getTextEditorContents("name").trim();
+        window->setLookAndFeel(nullptr);
+        if (result != 1 || name.isEmpty() || safe == nullptr)
+            return;
+        safe->chain.setPresetName(name);
+        PresetManager::addPreset(name, safe->chain.getState());
+        safe->listPresets();
     }));
 }
 
-void HeaderComponent::savePresetToFile()
+void HeaderComponent::savePresetFile()
 {
-    fileChooser = std::make_unique<juce::FileChooser>("Save MidiFlux Preset",
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("MidiFluxPreset.midiflux"),
-        "*.midiflux");
-
-    auto chooserFlags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting;
-
-    fileChooser->launchAsync(chooserFlags, [this](const juce::FileChooser& fc) {
-        auto file = fc.getResult();
-        if (file != juce::File())
-        {
-            auto vt = chainProcessor.getState();
-            std::unique_ptr<juce::XmlElement> xml(vt.createXml());
-            if (xml != nullptr)
-            {
-                xml->writeTo(file);
-            }
-        }
+    const auto name = juce::File::createLegalFileName(chain.getPresetName().isNotEmpty() ? chain.getPresetName() : juce::String("MidiFluxPreset"));
+    chooser = std::make_unique<juce::FileChooser>("Save preset", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(name + ".midiflux"), "*.midiflux");
+    const juce::Component::SafePointer<HeaderComponent> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [safe](const juce::FileChooser& fc)
+    {
+        const auto result = fc.getResult();
+        if (safe == nullptr || result == juce::File())
+            return;
+        if (const auto xml = safe->chain.getState().createXml(); xml == nullptr || !xml->writeTo(result))
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset not saved", "This file could not be written:\n" + result.getFullPathName());
     });
 }
 
-void HeaderComponent::loadPresetFromFile()
+void HeaderComponent::loadPresetFile()
 {
-    fileChooser = std::make_unique<juce::FileChooser>("Load MidiFlux Preset",
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-        "*.midiflux");
-
-    auto chooserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
-
-    fileChooser->launchAsync(chooserFlags, [this](const juce::FileChooser& fc) {
-        auto file = fc.getResult();
-        if (file != juce::File() && file.existsAsFile())
+    chooser = std::make_unique<juce::FileChooser>("Load preset", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.midiflux");
+    const juce::Component::SafePointer<HeaderComponent> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe](const juce::FileChooser& fc)
+    {
+        const auto result = fc.getResult();
+        if (safe == nullptr || !result.existsAsFile())
+            return;
+        const auto xml = juce::parseXML(result);
+        const auto state = xml != nullptr ? juce::ValueTree::fromXml(*xml) : juce::ValueTree();
+        if (!state.hasType(safe->chain.getState().getType()))
         {
-            auto xml = juce::parseXML(file);
-            if (xml != nullptr)
-            {
-                auto vt = juce::ValueTree::fromXml(*xml);
-                if (vt.isValid())
-                {
-                    chainProcessor.setState(vt);
-                    syncScaleBoxes();
-                    if (onRackNeedsRefresh)
-                        onRackNeedsRefresh();
-                    if (onStateChanged)
-                        onStateChanged();
-                }
-            }
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset not loaded", result.getFileName() + " is not a MidiFlux preset.");
+            return;
         }
+        safe->chain.setState(state);
+        safe->chain.setPresetName(result.getFileNameWithoutExtension());
+        safe->onChanged();
     });
+}
+
+void HeaderComponent::learnMenu(juce::Component& target, const juce::String& title, const juce::String& id)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader(title);
+    addLearnItems(menu, chain, id, *this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target));
+}
+
+// Layout ---------------------------------------------------------------------------------------------
+
+void HeaderComponent::resized()
+{
+    auto area = getLocalBounds().reduced(12, 8);
+    dividers.clear();
+    const auto left = [&](juce::Component& c, int width, int space = 5) { c.setBounds(area.removeFromLeft(width)); area.removeFromLeft(space); };
+    const auto right = [&](juce::Component& c, int width, int space = 5) { c.setBounds(area.removeFromRight(width)); area.removeFromRight(space); };
+    const auto divide = [&](bool fromLeft) { auto d = fromLeft ? area.removeFromLeft(13) : area.removeFromRight(13); dividers.add(d.getCentreX() - (fromLeft ? 3 : -3)); };
+
+    area.removeFromLeft(112);
+    left(undo, 28);
+    left(redo, 28);
+    divide(true);
+    left(key, 54);
+    left(scale, 172);
+    left(timeline, 68);
+    divide(true);
+
+    right(panic, 50);
+    right(bypass, 56);
+    divide(false);
+    right(keyboard, 44);
+    right(mpe, 42);
+    right(lock, 44);
+    divide(false);
+    right(dice, 30);
+    right(add, 76);
+    divide(false);
+    // The names of presets need no more than this
+    if (const int spare = area.getWidth() - 440; spare > 0)
+        area.reduce(spare / 2, 0);
+    right(file, 42);
+    right(next, 24);
+    previous.setBounds(area.removeFromLeft(24));
+    area.removeFromLeft(5);
+    presets.setBounds(area);
 }
 
 void HeaderComponent::paint(juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
+    g.setColour(Col::edge);
+    g.fillRect(0, getHeight() - 1, getWidth(), 1);
+    for (const int x : dividers)
+        g.fillRect(x, 12, 1, getHeight() - 24);
 
-    juce::ColourGradient bg(juce::Colour(0xff161b22), 0, 0, juce::Colour(0xff0d1117), 0, bounds.getHeight(), false);
-    g.setGradientFill(bg);
-    g.fillRect(bounds);
-
-    // Vector lightning bolt logo icon
-    juce::Path bolt;
-    bolt.startNewSubPath(16.0f, 13.0f);
-    bolt.lineTo(10.0f, 24.0f);
-    bolt.lineTo(15.0f, 24.0f);
-    bolt.lineTo(12.0f, 35.0f);
-    bolt.lineTo(21.0f, 21.0f);
-    bolt.lineTo(16.0f, 21.0f);
-    bolt.closeSubPath();
-    g.setColour(juce::Colour(0xff00e5ff));
-    g.fillPath(bolt);
-
-    // Subtle bottom border
-    g.setColour(juce::Colour(0xff30363d));
-    g.drawLine(0, bounds.getHeight(), bounds.getWidth(), bounds.getHeight(), 1.0f);
-
-    // Subtle vertical dividers between functional sections
-    g.setColour(juce::Colour(0xff21262d));
-    g.fillRect(195, 8, 1, (int)bounds.getHeight() - 16);
-    g.fillRect(460, 8, 1, (int)bounds.getHeight() - 16);
-    g.fillRect(727, 8, 1, (int)bounds.getHeight() - 16);
-    g.fillRect(822, 8, 1, (int)bounds.getHeight() - 16);
-}
-
-void HeaderComponent::resized()
-{
-    int y = 11;
-    int h = 28;
-
-    // Logo on the left (offset slightly to leave room for vector lightning bolt)
-    titleLabel.setBounds(24, 6, 96, 20);
-    subtitleLabel.setBounds(24, 26, 100, 14);
-
-    // Undo / Redo buttons right next to logo
-    int x = 130;
-    undoBtn.setBounds(x, y, 26, h);
-    x += 28;
-    redoBtn.setBounds(x, y, 26, h);
-
-    // Scale Controls
-    x = 205;
-    scaleLabel.setBounds(x, y + 4, 44, 18);
-    x += 46;
-    rootKeyBox.setBounds(x, y, 54, h);
-    x += 58;
-    scaleTypeBox.setBounds(x, y, 130, h);
-    x += 134;
-    seqToggleBtn.setBounds(x, y, 36, h);
-
-    // Preset Controls
-    x = 485;
-    presetLabel.setBounds(x, y + 4, 50, 18);
-    x += 52;
-    prevPresetBtn.setBounds(x, y, 22, h);
-    x += 24;
-    presetBox.setBounds(x, y, 140, h);
-    x += 142;
-    nextPresetBtn.setBounds(x, y, 22, h);
-
-    // Save & Load Preset Buttons
-    x = 729;
-    savePresetBtn.setBounds(x, y, 44, h);
-    x += 47;
-    loadPresetBtn.setBounds(x, y, 44, h);
-
-    // Right Action Buttons
-    int right = getWidth() - 8;
-
-    right -= 62;
-    panicBtn.setBounds(right, y, 62, h);
-
-    right -= 60;
-    bypassBtn.setBounds(right, y, 56, h);
-
-    right -= 42;
-    randomAllBtn.setBounds(right, y, 38, h);
-
-    right -= 42;
-    lockBtn.setBounds(right, y, 39, h);
-
-    right -= 40;
-    mpeBtn.setBounds(right, y, 37, h);
-
-    right -= 41;
-    kbdToggleBtn.setBounds(right, y, 38, h);
+    // Three notes that pass a line and come out changed
+    const juce::Rectangle<float> mark(12.0f, (float) getHeight() * 0.5f - 8.0f, 16.0f, 16.0f);
+    g.setColour(Col::input);
+    g.fillRoundedRectangle(mark.getX(), mark.getY() + 6.5f, 5.0f, 3.0f, 1.0f);
+    g.setColour(Col::accent);
+    for (int i = 0; i < 3; ++i)
+        g.fillRoundedRectangle(mark.getX() + 7.0f + (float) i * 1.5f, mark.getY() + 1.5f + (float) (2 - i) * 5.0f, 6.0f, 3.0f, 1.0f);
+    g.setColour(Col::text);
+    g.setFont(Look::bold(17.0f));
+    g.drawText("MidiFlux", 34, 0, 84, getHeight(), juce::Justification::centredLeft, false);
+    if (learning.startsWith("global:"))
+        drawLearnFrame(g, (learning == "global:rootKey" ? key.getBounds() : learning == "global:scaleType" ? scale.getBounds() : timeline.getBounds()).toFloat().expanded(4.0f));
 }
 
 } // namespace MidiFlux

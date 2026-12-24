@@ -4,6 +4,7 @@
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_core/juce_core.h>
 #include <juce_graphics/juce_graphics.h>
+#include <array>
 #include <atomic>
 #include <vector>
 #include <memory>
@@ -38,10 +39,12 @@ struct ParameterDefinition
     juce::String suffix = "";
     std::vector<juce::String> options = {}; // If discrete choices
 
-    /** The value as shown to the user. Percentages are stored as fractions, so 0.8 reads "80 %" */
+    /** The value as shown to the user. Percentages are stored as fractions, so 0.8 reads "80 %"; notes read "C4" */
     juce::String toText(float value) const
     {
         juce::String text;
+        if (suffix == "note")
+            return ScaleTheory::noteName(juce::roundToInt(value));
         if (suffix == "%")
             text = juce::String(juce::roundToInt(value * 100.0f));
         else if (step >= 1.0f)
@@ -54,8 +57,25 @@ struct ParameterDefinition
     /** The reverse of toText, for typed values */
     float fromText(const juce::String& text) const
     {
-        const float number = text.trim().getFloatValue();
+        const auto trimmed = text.trim();
+        const float number = trimmed.getFloatValue();
+        if (suffix == "note" && !trimmed.containsOnly("0123456789 "))
+            return static_cast<float>(noteFromText(trimmed, juce::roundToInt(defaultValue)));
         return suffix == "%" ? number / 100.0f : number;
+    }
+
+    /** Reads "F#3", "gb2" or "C-1" */
+    static int noteFromText(const juce::String& text, int fallback)
+    {
+        const auto t = text.toLowerCase();
+        const int letter = juce::String("c d ef g a b").indexOfChar(t[0]);
+        if (letter < 0 || t[0] == ' ')
+            return fallback;
+        int note = letter, i = 1;
+        for (; t[i] == '#' || t[i] == 'b'; ++i)
+            note += t[i] == '#' ? 1 : -1;
+        const auto octave = t.substring(i).trim();
+        return juce::jlimit(0, 127, note + 12 * ((octave.isEmpty() ? 4 : octave.getIntValue()) + 1));
     }
 };
 
@@ -65,9 +85,51 @@ enum class RoutingMode
     Parallel = 1  // Receives raw MIDI from DAW input, merges output into chain
 };
 
+/** The last few notes that went through a place in the rack: written by the audio thread, read by the window */
+class NoteTrail
+{
+public:
+    struct Note { int number = 0, velocity = 0, channel = 1; };
+
+    void add(const juce::MidiMessage& m) noexcept
+    {
+        const auto index = count.load(std::memory_order_relaxed);
+        notes[index % size].store((m.getNoteNumber() << 16) | (m.getVelocity() << 8) | m.getChannel(), std::memory_order_relaxed);
+        count.store(index + 1, std::memory_order_release);
+    }
+    void add(const juce::MidiBuffer& midi) noexcept
+    {
+        for (const auto event : midi)
+            if (event.numBytes == 3 && (event.data[0] & 0xf0) == 0x90 && event.data[2] > 0)
+                add(event.getMessage());
+    }
+
+    /** Calls the function for the notes since the last time; `seen` is the reader's own place */
+    template <typename Function>
+    void read(uint32_t& seen, Function&& use) const
+    {
+        const auto end = count.load(std::memory_order_acquire);
+        if (end - seen > size)
+            seen = end - size;
+        for (; seen != end; ++seen)
+        {
+            const int packed = notes[seen % size].load(std::memory_order_relaxed);
+            use(Note { packed >> 16, (packed >> 8) & 0xff, packed & 0xff });
+        }
+    }
+    uint32_t getCount() const noexcept { return count.load(std::memory_order_acquire); }
+
+private:
+    static constexpr uint32_t size = 32;
+    std::array<std::atomic<int>, size> notes {};
+    std::atomic<uint32_t> count { 0 };
+};
+
 class MidiBlock
 {
 public:
+    NoteTrail notesIn, notesOut;
+
     virtual ~MidiBlock() = default;
 
     virtual juce::String getTypeId() const = 0;
@@ -140,6 +202,7 @@ public:
 
     // Real-time animation feedback (e.g. LFO curve, sequence step)
     virtual float getVisualizerValue() const { return 0.0f; }
+    virtual float getVisualizerPhase() const { return 0.0f; }
     virtual int getVisualizerStep() const { return 0; }
 
     // Parameter abstraction
@@ -162,10 +225,7 @@ public:
             return def.options[optIdx];
         }
 
-        if (def.step >= 1.0f)
-            return juce::String(static_cast<int>(std::round(val))) + def.suffix;
-
-        return juce::String(val, 2) + def.suffix;
+        return def.toText(val);
     }
 
     virtual void randomize()

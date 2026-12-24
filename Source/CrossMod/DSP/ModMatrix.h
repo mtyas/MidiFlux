@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstring>
 #include <atomic>
 #include <cmath>
 #include "../Parameters/ParameterIDs.h"
@@ -127,6 +128,16 @@ struct ModDestinationOffsets
         osc2Wave = 0.0f;
     }
 };
+
+/** How far a destination is moved right now, for the window */
+inline float getOffset(const ModDestinationOffsets& offsets, ModDestination destination) noexcept
+{
+    // The offsets are listed in the order of ModDestination
+    std::array<float, (size_t) ModDestination::Count - 1> all;
+    static_assert(sizeof(all) == sizeof(ModDestinationOffsets));
+    std::memcpy(all.data(), &offsets, sizeof(all));
+    return destination == ModDestination::None || destination == ModDestination::Count ? 0.0f : all[(size_t) destination - 1];
+}
 
 struct ModMatrixSlot
 {

@@ -1,60 +1,68 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <juce_audio_processors/juce_audio_processors.h>
-#include "VintageLookAndFeel.h"
-#include "../MIDI/MidiLearnManager.h"
-#include "../Parameters/ParameterIDs.h"
+#include "CrossModTools.h"
 
-class CrossModSlider : public juce::Slider, public juce::DragAndDropTarget
+/** The knob used everywhere in CrossMod: its name above, its value below, and its modulation around it.
+
+    Drag it (hold Shift for fine steps), turn the mouse wheel, double-click to reset, click the value to type one, right-click
+    for modulation and MIDI learn. Drop a modulation source on it to connect the two. */
+class CrossModKnob : public juce::Slider, private cm::Moving
 {
 public:
-    CrossModSlider();
-    ~CrossModSlider() override = default;
+    CrossModKnob();
+    ~CrossModKnob() override;
 
-    void setParamInfo(const juce::String& paramID, juce::RangedAudioParameter* param, MidiLearnManager* mlm);
-    const juce::String& getParamID() const { return targetParamID; }
+    void init(juce::Component& parent, CrossModProcessor&, const juce::ParameterID&, const juce::String& name, const juce::String& help = {});
+    /** Shows another parameter from now on */
+    void attach(const juce::ParameterID&);
+    void setKnobName(const juce::String&);
+    /** Faint, but still usable: it does nothing with the present settings */
+    void setInUse(bool);
+    void setLargest(float diameter) { largest = diameter; resized(); }
 
-    void mouseDown(const juce::MouseEvent& e) override;
-    void mouseDoubleClick(const juce::MouseEvent& e) override;
-    void paint(juce::Graphics& g) override;
+    ModDestination getDest() const noexcept { return dest; }
+    void connect(int source);
+    void reset();
+    void showMenu();
 
-    // Modulation sources dragged from the matrix
-    bool isInterestedInDragSource(const SourceDetails& details) override;
-    void itemDragEnter(const SourceDetails&) override { isDropTarget = true; repaint(); }
-    void itemDragExit(const SourceDetails&) override { isDropTarget = false; repaint(); }
-    void itemDropped(const SourceDetails& details) override;
-    void setState(juce::AudioProcessorValueTreeState& state) { apvts = &state; }
+    /** Turning it from somewhere else, such as a picture */
+    void beginTurn();
+    void turn(double step);
+    void endTurn();
+
+    void resized() override;
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+    void valueChanged() override { showValue(); }
 
 private:
-    juce::AudioProcessorValueTreeState* apvts = nullptr;
-    bool isDropTarget = false;
-    juce::String targetParamID;
-    juce::RangedAudioParameter* rangedParam = nullptr;
-    MidiLearnManager* midiLearnManager = nullptr;
+    void tick() override;
+    void showValue();
 
-    void showContextMenu();
+    CrossModProcessor* processor = nullptr;
+    juce::RangedAudioParameter* parameter = nullptr;
+    ModDestination dest = ModDestination::None;
+    std::unique_ptr<cm::State::SliderAttachment> attachment;
+    juce::Label value;
+    juce::String shownText, message, help;
+    int messageTicks = 0;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrossModSlider)
-};
+    juce::Rectangle<int> nameArea;
+    juce::Rectangle<float> dial;
+    float largest = 64.0f;
 
-/** Adds a route to the first free matrix slot. A route that exists already is left as it is.
-    Returns the slot, or -1 if all are in use. */
-int addModRoute(juce::AudioProcessorValueTreeState& apvts, ModSource source, ModDestination destination);
+    std::unique_ptr<ScopedDragNotification> gesture;
+    juce::Point<float> last;
+    double position = 0.0;
 
-struct CrossModKnob
-{
-    std::unique_ptr<CrossModSlider> slider;
-    std::unique_ptr<juce::Label> label;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    bool hasRoutes = false, learning = false;
+    double low = 0.0, high = 0.0, live = 0.0;
+    int lastMark = 0;
 
-    void init(juce::Component& parent,
-              juce::AudioProcessorValueTreeState& apvts,
-              MidiLearnManager& mlm,
-              const juce::ParameterID& pid,
-              const juce::String& text,
-              VintageLookAndFeel::KnobColor color = VintageLookAndFeel::Ivory,
-              const juce::String& suffix = "");
-
-    void setBounds(int x, int y, int w, int h);
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrossModKnob)
 };

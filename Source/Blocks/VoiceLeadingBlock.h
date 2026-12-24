@@ -80,9 +80,9 @@ private:
     static const Definitions& getDefinitions()
     {
         static const Definitions defs = {{
-            { "rangeLow",  "Lowest", 0.0f, 108.0f, 48.0f, 1.0f, "", {} },
-            { "rangeHigh", "Highest", 12.0f, 127.0f, 84.0f, 1.0f, "", {} },
-            { "bassBelow", "Leave Below", 0.0f, 72.0f, 0.0f, 1.0f, "", {} },
+            { "rangeLow",  "Lowest", 0.0f, 108.0f, 48.0f, 1.0f, "note", {} },
+            { "rangeHigh", "Highest", 12.0f, 127.0f, 84.0f, 1.0f, "note", {} },
+            { "bassBelow", "Leave Below", 0.0f, 72.0f, 0.0f, 1.0f, "note", {} },
             { "forget",    "Start Over", 0.5f, 30.0f, 4.0f, 0.5f, "s", {} }
         }};
         return defs;

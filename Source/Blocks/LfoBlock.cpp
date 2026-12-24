@@ -200,6 +200,7 @@ void LfoBlock::processBlock(const juce::MidiBuffer& inputMidi,
             samplesSinceLastOutput = 0;
             float rawLfo = computeLfoValue(lfoPhase, wave); // 0.0 to 1.0
             lastRawLfo = rawLfo;
+            lastPhase = static_cast<float>(lfoPhase - std::floor(lfoPhase));
 
             if (isPitchBend)
             {

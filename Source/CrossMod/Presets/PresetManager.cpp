@@ -112,16 +112,16 @@ void PresetManager::rescanPresets()
         presets.push_back(info);
     }
 
-    // Restore selection if possible
-    currentPresetIndex = 0;
-    for (int i = 0; i < (int)presets.size(); ++i)
-    {
-        if (presets[i].name == currentPresetName)
-        {
+    setCurrentPresetName(currentPresetName);
+}
+
+void PresetManager::setCurrentPresetName(const juce::String& name)
+{
+    currentPresetName = name;
+    currentPresetIndex = -1;
+    for (int i = 0; i < (int)presets.size() && currentPresetIndex < 0; ++i)
+        if (presets[(size_t) i].name == name)
             currentPresetIndex = i;
-            break;
-        }
-    }
 }
 
 juce::String PresetManager::getPresetName(int index) const

@@ -1,287 +1,369 @@
 #include "RackComponent.h"
-#include "../Common/MidiBlockFactory.h"
 
 namespace MidiFlux
 {
 
-AddBlockCardComponent::AddBlockCardComponent()
+namespace
 {
-    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+constexpr int gap = 12;
+const juce::StringArray categories { "Generative", "Harmonic", "Timing", "Filter", "Utility" };
 }
 
-void AddBlockCardComponent::paint(juce::Graphics& g)
+// ModulePalette --------------------------------------------------------------------------------------
+
+ModulePalette::ModulePalette()
 {
-    auto bounds = getLocalBounds().toFloat().reduced(4.0f);
-
-    // Dashed border
-    g.setColour(juce::Colour(0xff30363d));
-    g.drawRoundedRectangle(bounds, 8.0f, 1.5f);
-
-    // Subtle background
-    g.setColour(juce::Colour(0xff161b22).withAlpha(0.5f));
-    g.fillRoundedRectangle(bounds, 8.0f);
-
-    // Plus icon
-    auto center = bounds.getCentre();
-    g.setColour(juce::Colour(0xff00e5ff));
-    g.drawLine(center.x - 14.0f, center.y - 10.0f, center.x + 14.0f, center.y - 10.0f, 2.5f);
-    g.drawLine(center.x, center.y - 24.0f, center.x, center.y + 4.0f, 2.5f);
-
-    // Text
-    g.setColour(juce::Colour(0xfff0f6fc));
-    g.setFont(juce::FontOptions(14.0f, juce::Font::bold));
-    g.drawText("+ Add Effect", bounds.getX(), center.y + 14.0f, bounds.getWidth(), 24.0f, juce::Justification::centred);
-
-    g.setColour(juce::Colour(0xff8b949e));
-    g.setFont(juce::FontOptions(11.0f));
-    g.drawText("Click to choose module", bounds.getX(), center.y + 36.0f, bounds.getWidth(), 18.0f, juce::Justification::centred);
-}
-
-void AddBlockCardComponent::mouseUp(const juce::MouseEvent&)
-{
-    showAddMenu();
-}
-
-void AddBlockCardComponent::showAddMenu()
-{
-    juce::PopupMenu menu;
-    juce::PopupMenu genMenu, harmMenu, timeMenu, filterMenu, utilMenu;
-
-    const auto& catalog = MidiBlockFactory::getCatalog();
-    for (size_t i = 0; i < catalog.size(); ++i)
+    setName("Modules");
+    setTitle("Modules");
+    for (const auto& category : categories)
     {
-        const auto& item = catalog[i];
-        int id = static_cast<int>(i + 1);
-
-        if (item.category == "Generative")
-            genMenu.addItem(id, item.displayName);
-        else if (item.category == "Harmonic")
-            harmMenu.addItem(id, item.displayName);
-        else if (item.category == "Timing")
-            timeMenu.addItem(id, item.displayName);
-        else if (item.category == "Filter")
-            filterMenu.addItem(id, item.displayName);
-        else
-            utilMenu.addItem(id, item.displayName);
+        entries.push_back({ category, {}, category, {} });
+        for (const auto& item : MidiBlockFactory::getCatalog())
+            if (item.category == category)
+                entries.push_back({ item.displayName, item.typeId, category, {} });
     }
-
-    menu.addSubMenu("Generative", genMenu);
-    menu.addSubMenu("Harmonic", harmMenu);
-    menu.addSubMenu("Timing", timeMenu);
-    menu.addSubMenu("Filter", filterMenu);
-    menu.addSubMenu("Utility", utilMenu);
-
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-        [this, catalog](int result)
-        {
-            if (result > 0 && result <= static_cast<int>(catalog.size()))
-            {
-                if (onBlockSelected)
-                    onBlockSelected(catalog[result - 1].typeId);
-            }
-        });
 }
 
-// -------------------------------------------------------------
-// RackComponent implementation
-// -------------------------------------------------------------
-
-RackComponent::RackComponent(MidiChainProcessor& chain)
-    : chainProcessor(chain)
+juce::Rectangle<int> ModulePalette::getAreaOf(const juce::String& typeId) const
 {
-    contentComponent = std::make_unique<juce::Component>();
-    viewport.setViewedComponent(contentComponent.get(), false);
-    viewport.setScrollBarsShown(false, true, false, true); // show horizontal scrollbar
-    viewport.setScrollBarThickness(8);
+    for (const auto& e : entries)
+        if (e.typeId == typeId)
+            return e.area;
+    return {};
+}
+
+void ModulePalette::resized()
+{
+    auto area = getLocalBounds().reduced(12, 6);
+    area.removeFromTop(18); // the heading
+    // Columns from top to bottom, and each kind of module in one piece
+    constexpr int least = 17;
+    const int count = (int) entries.size();
+    int rows = juce::jmax(2, area.getHeight() / least), columns = 1;
+    // One column for each kind of module, if there is room
+    const bool byKind = rows >= 7 && area.getWidth() / categories.size() >= 140;
+    const auto lay = [&](bool apply, int rowHeight, int columnWidth)
+    {
+        int column = 0, row = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            auto& e = entries[(size_t) i];
+            const auto size = [&] { return (int) std::count_if(entries.begin(), entries.end(), [&](const Entry& o) { return o.category == e.category; }); };
+            if (row >= rows || (e.typeId.isEmpty() && row > 0 && (byKind || row + size() > rows)))
+            {
+                row = 0;
+                ++column;
+            }
+            if (apply)
+                e.area = { area.getX() + column * columnWidth, area.getY() + row * rowHeight, columnWidth - 8, rowHeight };
+            ++row;
+        }
+        return column + 1;
+    };
+    columns = lay(false, 0, 0);
+    // No taller than needed: fewer rows as long as the columns stay wide enough
+    while (!byKind && rows > 7 && area.getWidth() / (columns + 1) >= 150)
+    {
+        const int before = rows--;
+        if (const int now = lay(false, 0, 0); area.getWidth() / now < 150) { rows = before; break; }
+        else columns = now;
+    }
+    lay(true, juce::jlimit(least, 28, area.getHeight() / rows), juce::jmin(byKind ? 260 : 210, area.getWidth() / columns));
+}
+
+void ModulePalette::paint(juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    g.setColour(Col::edge);
+    g.drawRoundedRectangle(area.reduced(0.5f), 6.0f, 1.0f);
+    g.setColour(Col::muted);
+    g.setFont(Look::plain(12.0f));
+    g.drawFittedText(message, getLocalBounds().reduced(12, 6).removeFromTop(18), juce::Justification::centredLeft, 1, 0.8f);
+    for (int i = 0; i < (int) entries.size(); ++i)
+    {
+        const auto& e = entries[(size_t) i];
+        const auto tint = Look::categoryColour(e.category);
+        if (e.typeId.isEmpty())
+        {
+            g.setColour(tint);
+            g.setFont(Look::bold(11.0f));
+            g.drawText(e.text, e.area, juce::Justification::centredLeft, false);
+            continue;
+        }
+        if (i == hovered)
+        {
+            g.setColour(Col::control.brighter(0.1f));
+            g.fillRoundedRectangle(e.area.toFloat().reduced(0.0f, 0.5f), 3.0f);
+        }
+        g.setColour(tint);
+        g.fillEllipse(juce::Rectangle<float>(4.0f, 4.0f).withCentre({ (float) e.area.getX() + 6.0f, (float) e.area.getCentreY() }));
+        g.setColour(i == hovered ? juce::Colours::white : Col::text);
+        g.setFont(Look::plain(12.5f));
+        g.drawFittedText(e.text, e.area.withTrimmedLeft(14), juce::Justification::centredLeft, 1, 0.85f);
+    }
+}
+
+int ModulePalette::find(juce::Point<int> p) const
+{
+    for (int i = 0; i < (int) entries.size(); ++i)
+        if (entries[(size_t) i].typeId.isNotEmpty() && entries[(size_t) i].area.contains(p))
+            return i;
+    return -1;
+}
+
+void ModulePalette::hover(int i)
+{
+    if (i == hovered)
+        return;
+    hovered = i;
+    setMouseCursor(i >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    setTooltip(i >= 0 ? getModuleHelp(entries[(size_t) i].typeId) : juce::String());
+    repaint();
+}
+
+void ModulePalette::mouseMove(const juce::MouseEvent& e) { hover(find(e.getPosition())); }
+
+void ModulePalette::mouseDrag(const juce::MouseEvent& e)
+{
+    const int i = find(e.getMouseDownPosition());
+    if (i < 0 || e.getDistanceFromDragStart() < 6)
+        return;
+    if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this); container != nullptr && !container->isDragAndDropActive())
+        container->startDragging("midiflux_new:" + entries[(size_t) i].typeId, this, juce::ScaledImage(createComponentSnapshot(entries[(size_t) i].area, false, 2.0f), 2.0));
+}
+
+void ModulePalette::mouseUp(const juce::MouseEvent& e)
+{
+    if (const int i = find(e.getPosition()); i >= 0 && !e.mouseWasDraggedSinceMouseDown() && !e.mods.isPopupMenu() && onChoose)
+        onChoose(entries[(size_t) i].typeId);
+}
+
+// RackComponent --------------------------------------------------------------------------------------
+
+RackComponent::RackComponent(MidiChainProcessor& c) : chain(c)
+{
+    viewport.setViewedComponent(&content, false);
+    viewport.setScrollBarsShown(true, false);
+    viewport.setScrollBarThickness(9);
     addAndMakeVisible(viewport);
-
-    addCard = std::make_unique<AddBlockCardComponent>();
-    addCard->onBlockSelected = [this](const juce::String& typeId) {
-        handleAdd(typeId);
-    };
-
-    chainProcessor.onChainModified = [this]() {
-        triggerAsyncUpdate();
-    };
-
-    rebuildCards();
+    content.addAndMakeVisible(palette);
+    palette.onChoose = [this](const juce::String& type) { add(type, chain.getNumBlocks()); };
+    chain.onChainModified = [this] { triggerAsyncUpdate(); };
+    updateCards();
 }
 
 RackComponent::~RackComponent()
 {
-    // The processor outlives this window: don't leave it calling into a deleted component
-    chainProcessor.onChainModified = nullptr;
+    chain.onChainModified = nullptr; // the processor outlives this window
     cancelPendingUpdate();
 }
 
-void RackComponent::paint(juce::Graphics& g)
+void RackComponent::tick()
 {
-    g.fillAll(juce::Colour(0xff0d1117));
+    if (isShowing())
+        for (auto& card : cards)
+            card->refresh();
 }
 
-void RackComponent::paintOverChildren(juce::Graphics& g)
+void RackComponent::updateCards()
 {
-    // Draw drop insertion indicator line
-    if (dragTargetInsertionIndex >= 0 && !cardComponents.empty())
+    std::vector<std::unique_ptr<BlockCardComponent>> next;
+    for (int i = 0; auto block = chain.shareBlock(i); ++i)
     {
-        int cardWidth = 260;
-        int cardSpacing = 14;
-        int targetX = cardSpacing + dragTargetInsertionIndex * (cardWidth + cardSpacing) - viewport.getViewPositionX() - 7;
-
-        g.setColour(juce::Colour(0xff00e5ff).withAlpha(0.35f));
-        g.fillRect(targetX - 4, 4, 8, getHeight() - 8);
-
-        g.setColour(juce::Colour(0xff00e5ff));
-        g.fillRect(targetX - 1, 4, 3, getHeight() - 8);
+        const auto old = std::find_if(cards.begin(), cards.end(), [&](const auto& c) { return c != nullptr && c->getBlock() == block; });
+        if (old != cards.end())
+        {
+            next.push_back(std::move(*old));
+            next.back()->setBlockIndex(i);
+            continue;
+        }
+        auto card = std::make_unique<BlockCardComponent>(chain, block, i);
+        card->onAction = [this](int index, BlockCardComponent::Action a) { act(index, a); };
+        card->onChanged = [this](const juce::String& name) { changed(name); };
+        content.addAndMakeVisible(*card);
+        next.push_back(std::move(card));
     }
+    cards = std::move(next);
+    place();
 }
 
 void RackComponent::resized()
 {
     viewport.setBounds(getLocalBounds());
-    rebuildCards();
+    place();
 }
 
-void RackComponent::rebuildCards()
+void RackComponent::place()
 {
-    cardComponents.clear();
-    contentComponent->removeAllChildren();
+    const int count = (int) cards.size(), height = getHeight();
+    if (getWidth() < 100 || height < 100)
+        return;
+    const int left = gap, top = 8;
 
-    int numBlocks = chainProcessor.getNumBlocks();
-    int cardWidth = 260;
-    int cardSpacing = 14;
-    int cardHeight = std::max(300, getHeight() - 20);
+    // Up to four modules stand in one row and the list of modules takes what is left; more go into rows of three or four
+    int columns = count <= 2 ? 2 : count <= 4 ? count : count <= 6 ? 3 : 4;
+    columns = juce::jmax(columns, juce::jmin(count, getWidth() / 420)); // very wide windows
+    const int rows = juce::jmax(1, (count + columns - 1) / columns);
+    const bool below = count > 0 && rows == 1 && count == columns;
+    const int free = height - 2 * top;
+    constexpr int leastCard = 286;
+    const int paletteHeight = below ? juce::jlimit(150, 172, free * 3 / 10) : 0;
+    int cardHeight = juce::jmax(leastCard, below ? free - paletteHeight - gap : (free - (rows - 1) * gap) / rows);
+    const int total = top * 2 + rows * cardHeight + (rows - 1) * gap + (below ? paletteHeight + gap : 0);
+    const int right = getWidth() - gap - (total > height ? 6 : 0);
+    content.setSize(getWidth() - (total > height ? viewport.getScrollBarThickness() : 0), juce::jmax(total, height));
 
-    for (int i = 0; i < numBlocks; ++i)
+    const auto cell = [&](int i)
     {
-        auto* block = chainProcessor.getBlock(i);
-        if (block)
+        const int column = i % columns, row = i / columns, space = right - left + gap;
+        const int x = left + column * space / columns, end = left + (column + 1) * space / columns - gap;
+        return juce::Rectangle<int>::leftTopRightBottom(x, top + row * (cardHeight + gap), end, top + row * (cardHeight + gap) + cardHeight);
+    };
+    for (int i = 0; i < count; ++i)
+        cards[(size_t) i]->setBounds(cell(i));
+
+    const int unused = rows * columns - count;
+    palette.setVisible(below || unused > 0 || count == 0);
+    palette.message = count == 0 ? "The rack is empty: notes pass through unchanged. Click a module to add it, or drag it where you want it" : "Click a module to add it, or drag it where you want it";
+    if (below)
+        palette.setBounds(left, top + cardHeight + gap, right - left, paletteHeight);
+    else if (count == 0)
+        palette.setBounds(left, top, right - left, free);
+    else if (unused > 0)
+        palette.setBounds(cell(count).withRight(cell(rows * columns - 1).getRight()));
+    palette.repaint();
+    content.repaint();
+}
+
+void RackComponent::Content::paint(juce::Graphics& g)
+{
+    // The way of the notes from card to card
+    for (size_t i = 1; i < rack.cards.size(); ++i)
+    {
+        const auto from = rack.cards[i - 1]->getBounds(), to = rack.cards[i]->getBounds();
+        if (from.getY() != to.getY())
+            continue;
+        const bool parallel = rack.cards[i]->getBlock()->getRoutingMode() == RoutingMode::Parallel;
+        const float x = (float) (from.getRight() + to.getX()) * 0.5f, y = (float) from.getY() + BlockCardComponent::headerHeight * 0.5f;
+        g.setColour(Col::muted);
+        if (parallel)
         {
-            auto card = std::make_unique<BlockCardComponent>(chainProcessor, block, i);
-            card->onMoveLeft = [this](int idx) { handleMoveLeft(idx); };
-            card->onMoveRight = [this](int idx) { handleMoveRight(idx); };
-            card->onRemove = [this](int idx) { handleRemove(idx); };
-            card->onParameterChanged = [this]() {
-                if (onStateMutated)
-                    onStateMutated();
-            };
-
-            contentComponent->addAndMakeVisible(card.get());
-            cardComponents.push_back(std::move(card));
+            g.drawLine(x - 3.5f, y - 2.0f, x + 3.5f, y - 2.0f, 1.3f);
+            g.drawLine(x - 3.5f, y + 2.0f, x + 3.5f, y + 2.0f, 1.3f);
+            continue;
         }
+        juce::Path p;
+        p.startNewSubPath(x - 2.0f, y - 4.0f);
+        p.lineTo(x + 2.0f, y);
+        p.lineTo(x - 2.0f, y + 4.0f);
+        g.strokePath(p, juce::PathStrokeType(1.5f));
     }
+}
 
-    contentComponent->addAndMakeVisible(addCard.get());
+void RackComponent::Content::paintOverChildren(juce::Graphics& g)
+{
+    if (rack.dropIndex < 0 || rack.cards.empty())
+        return;
+    const bool last = rack.dropIndex >= (int) rack.cards.size();
+    const auto card = rack.cards[(size_t) (last ? (int) rack.cards.size() - 1 : rack.dropIndex)]->getBounds();
+    g.setColour(Col::accent);
+    g.fillRoundedRectangle(juce::Rectangle<float>(4.0f, (float) card.getHeight()).withCentre({ (float) (last ? card.getRight() + gap / 2 : card.getX() - gap / 2), (float) card.getCentreY() }), 2.0f);
+}
 
-    int totalCards = numBlocks + 1; // blocks + AddCard
-    int totalWidth = totalCards * cardWidth + (totalCards + 1) * cardSpacing;
-    contentComponent->setBounds(0, 0, std::max(getWidth(), totalWidth), getHeight());
-
-    int x = cardSpacing;
-    for (size_t i = 0; i < cardComponents.size(); ++i)
+int RackComponent::findDropIndex(juce::Point<int> p) const
+{
+    p = content.getLocalPoint(this, p);
+    for (int i = 0; i < (int) cards.size(); ++i)
     {
-        cardComponents[i]->setBounds(x, 6, cardWidth, cardHeight);
-        x += cardWidth + cardSpacing;
+        const auto b = cards[(size_t) i]->getBounds().expanded(gap / 2);
+        if (p.y < b.getBottom() && p.y >= b.getY() && p.x < b.getRight())
+            return p.x < b.getCentreX() ? i : i + 1;
     }
-
-    addCard->setBounds(x, 6, 180, cardHeight);
+    return (int) cards.size();
 }
 
-int RackComponent::calculateDropIndex(int mouseX) const
+bool RackComponent::isInterestedInDragSource(const SourceDetails& d) { return d.description.toString().startsWith("midiflux_"); }
+
+void RackComponent::itemDragMove(const SourceDetails& d)
 {
-    int contentX = mouseX + viewport.getViewPositionX();
-    int cardWidth = 260;
-    int cardSpacing = 14;
-    int numBlocks = chainProcessor.getNumBlocks();
-
-    if (numBlocks <= 0)
-        return 0;
-
-    int idx = (contentX - cardSpacing / 2) / (cardWidth + cardSpacing);
-    return juce::jlimit(0, numBlocks, idx);
-}
-
-bool RackComponent::isInterestedInDragSource(const SourceDetails& dragSourceDetails)
-{
-    return dragSourceDetails.description.toString().startsWith("midiflux_card:");
-}
-
-void RackComponent::itemDragMove(const SourceDetails& dragSourceDetails)
-{
-    int newIdx = calculateDropIndex(dragSourceDetails.localPosition.x);
-    if (newIdx != dragTargetInsertionIndex)
+    // Scroll on when a card is held at the edge
+    viewport.autoScroll(d.localPosition.x, d.localPosition.y, 40, 8);
+    if (const int now = findDropIndex(d.localPosition); now != dropIndex)
     {
-        dragTargetInsertionIndex = newIdx;
-        repaint();
+        dropIndex = now;
+        content.repaint();
     }
 }
 
 void RackComponent::itemDragExit(const SourceDetails&)
 {
-    dragTargetInsertionIndex = -1;
-    repaint();
+    dropIndex = -1;
+    content.repaint();
 }
 
-void RackComponent::itemDropped(const SourceDetails& dragSourceDetails)
+void RackComponent::itemDropped(const SourceDetails& d)
 {
-    int targetIdx = dragTargetInsertionIndex;
-    dragTargetInsertionIndex = -1;
-    repaint();
-
-    auto desc = dragSourceDetails.description.toString();
-    if (desc.startsWith("midiflux_card:"))
+    int to = std::exchange(dropIndex, -1);
+    content.repaint();
+    if (to < 0)
+        to = findDropIndex(d.localPosition);
+    const auto what = d.description.toString();
+    if (what.startsWith("midiflux_new:"))
     {
-        int sourceIdx = desc.fromFirstOccurrenceOf("midiflux_card:", false, false).getIntValue();
-        int numBlocks = chainProcessor.getNumBlocks();
-
-        if (sourceIdx >= 0 && sourceIdx < numBlocks)
-        {
-            if (targetIdx > sourceIdx)
-                targetIdx--; // account for removal shift
-
-            targetIdx = juce::jlimit(0, numBlocks - 1, targetIdx);
-            if (sourceIdx != targetIdx)
-            {
-                chainProcessor.moveBlock(sourceIdx, targetIdx);
-                if (onStateMutated)
-                    onStateMutated();
-            }
-        }
+        add(what.fromFirstOccurrenceOf(":", false, false), to);
+        return;
+    }
+    const int from = what.getTrailingIntValue(), count = chain.getNumBlocks();
+    if (to > from)
+        --to; // the others move up
+    to = juce::jlimit(0, juce::jmax(0, count - 1), to);
+    if (from >= 0 && from < count && from != to)
+    {
+        chain.moveBlock(from, to);
+        changed();
     }
 }
 
-void RackComponent::handleMoveLeft(int index)
+void RackComponent::add(const juce::String& typeId, int index)
 {
-    if (index > 0)
+    chain.insertBlock(index, typeId);
+    changed();
+    updateCards();
+    if (juce::isPositiveAndBelow(index, (int) cards.size()))
     {
-        chainProcessor.moveBlock(index, index - 1);
-        if (onStateMutated)
-            onStateMutated();
+        // Show the new one if the rack scrolls
+        const auto b = cards[(size_t) index]->getBounds();
+        if (b.getBottom() > viewport.getViewArea().getBottom() || b.getY() < viewport.getViewPositionY())
+            viewport.setViewPosition(0, b.getY() - 8);
     }
 }
 
-void RackComponent::handleMoveRight(int index)
+void RackComponent::act(int index, BlockCardComponent::Action a)
 {
-    if (index < chainProcessor.getNumBlocks() - 1)
+    using Action = BlockCardComponent::Action;
+    if (a == Action::MoveLeft && index > 0)
+        chain.moveBlock(index, index - 1);
+    else if (a == Action::MoveRight && index < chain.getNumBlocks() - 1)
+        chain.moveBlock(index, index + 1);
+    else if (a == Action::Duplicate)
+        chain.duplicateBlock(index);
+    else if (a == Action::Remove)
+        chain.removeBlock(index); // the card goes a moment later, once its button has finished
+    changed();
+}
+
+void RackComponent::showAddMenu(juce::Component& target)
+{
+    const juce::Component::SafePointer<RackComponent> safe(this);
+    juce::PopupMenu menu;
+    for (const auto& category : categories)
     {
-        chainProcessor.moveBlock(index, index + 1);
-        if (onStateMutated)
-            onStateMutated();
+        menu.addSectionHeader(category);
+        for (const auto& item : MidiBlockFactory::getCatalog())
+            if (item.category == category)
+                menu.addItem(item.displayName, [safe, type = item.typeId] { if (safe != nullptr) safe->add(type, safe->chain.getNumBlocks()); });
     }
-}
-
-void RackComponent::handleRemove(int index)
-{
-    chainProcessor.removeBlock(index);
-    if (onStateMutated)
-        onStateMutated();
-}
-
-void RackComponent::handleAdd(const juce::String& typeId)
-{
-    chainProcessor.addBlock(typeId);
-    if (onStateMutated)
-        onStateMutated();
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target).withMinimumNumColumns(2));
 }
 
 } // namespace MidiFlux
