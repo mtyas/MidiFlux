@@ -12,20 +12,20 @@ namespace
     const std::array<juce::ParameterID, 2> playIds { IDs::xy1_play, IDs::xy2_play };
 }
 
-XYPadComponent::XYPadComponent(juce::AudioProcessorValueTreeState& state, ModEngine& modEngine, int padIndex)
-    : apvts(state), mod(modEngine), padIdx(padIndex)
+XYPadComponent::XYPadComponent(juce::AudioProcessorValueTreeState& state, TransientSplitEngine& engine, int padIndex)
+    : apvts(state), mod(engine.getModEngine()), padIdx(padIndex), speed("Speed", omni::sourceColour(13), omni::Unit::times)
 {
-    const juce::Colour accent = (padIdx == 1) ? juce::Colour(0xffb800ff) : juce::Colour(0xff06b6d4);
+    const juce::Colour accent = omni::sourceColour(13);
 
     // Header Title
-    titleLabel.setText("XY PAD " + juce::String(padIdx) + " & LOOPER", juce::dontSendNotification);
-    titleLabel.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+    titleLabel.setText("Pad " + juce::String(padIdx), juce::dontSendNotification);
+    titleLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
     titleLabel.setColour(juce::Label::textColourId, accent);
     addAndMakeVisible(titleLabel);
 
     // Coordinates Readout Label
-    coordsLabel.setText("X: 0.00 | Y: 0.00", juce::dontSendNotification);
-    coordsLabel.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+    coordsLabel.setText("X 0.00   Y 0.00", juce::dontSendNotification);
+    coordsLabel.setFont(juce::FontOptions(11.0f));
     coordsLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textBright);
     coordsLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(coordsLabel);
@@ -49,6 +49,7 @@ XYPadComponent::XYPadComponent(juce::AudioProcessorValueTreeState& state, ModEng
 
     // CLEAR Button
     clearButton.getProperties().set("accentColor", juce::Colour(0xff8a94a6).toString());
+    clearButton.setTooltip("Forgets the movement and goes back to the middle");
     clearButton.onClick = [this]()
     {
         recButton.setToggleState(false, juce::dontSendNotification);
@@ -62,24 +63,9 @@ XYPadComponent::XYPadComponent(juce::AudioProcessorValueTreeState& state, ModEng
     };
     addAndMakeVisible(clearButton);
 
-    // Speed Slider
-    speedSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    speedSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 12);
-    speedSlider.setNumDecimalPlacesToDisplay(2);
-    speedSlider.setTextValueSuffix("x");
-    speedSlider.getProperties().set("accentColor", accent.toString());
-    speedSlider.setDoubleClickReturnValue(true, 1.0);
-    addAndMakeVisible(speedSlider);
-
-    speedLabel.setText("Speed", juce::dontSendNotification);
-    speedLabel.setFont(juce::FontOptions(8.5f, juce::Font::plain));
-    speedLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-    speedLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(speedLabel);
-
-    const auto spdId = (padIdx == 1) ? IDs::xy1_speed.getParamID() : IDs::xy2_speed.getParamID();
-    if (apvts.getParameter(spdId) != nullptr)
-        speedAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, spdId, speedSlider);
+    speed.attach(apvts, (padIdx == 1 ? IDs::xy1_speed : IDs::xy2_speed).getParamID(), &engine, padIdx == 1 ? ModDest::XY1_Speed : ModDest::XY2_Speed);
+    speed.setTooltip("How fast the recorded movement plays");
+    addAndMakeVisible(speed);
 
     loopAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         apvts, playIds[(size_t) (padIdx - 1)].getParamID(), loopButton);
@@ -125,7 +111,7 @@ void XYPadComponent::showXYValues(float x, float y)
 {
     currentX = x;
     currentY = y;
-    coordsLabel.setText("X: " + juce::String(currentX, 2) + " | Y: " + juce::String(currentY, 2),
+    coordsLabel.setText("X " + omni::num(currentX, 2) + "   Y " + omni::num(currentY, 2),
                         juce::dontSendNotification);
 }
 
@@ -171,6 +157,21 @@ void XYPadComponent::mouseUp(const juce::MouseEvent& /*e*/)
         mouseReleased();
 }
 
+void XYPadComponent::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (!padBounds.contains(e.getPosition()))
+        return;
+    beginGesture(true);
+    setXYValues(0.0f, 0.0f);
+    beginGesture(false);
+    repaint();
+}
+
+void XYPadComponent::mouseMove(const juce::MouseEvent& e)
+{
+    setMouseCursor(padBounds.contains(e.getPosition()) ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+}
+
 void XYPadComponent::mouseReleased()
 {
     isDragging = false;
@@ -214,14 +215,9 @@ void XYPadComponent::timerCallback()
 
 void XYPadComponent::paint(juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
-    const juce::Colour accent = (padIdx == 1) ? juce::Colour(0xffb800ff) : juce::Colour(0xff06b6d4);
+    const juce::Colour accent = omni::sourceColour(13);
 
-    g.setColour(juce::Colour(0xff12141a));
-    g.fillRoundedRectangle(bounds, 6.0f);
-
-    g.setColour(juce::Colour(0xff222736));
-    g.drawRoundedRectangle(bounds, 6.0f, 1.0f);
+    omni::card(g, getLocalBounds());
 
     if (padBounds.isEmpty()) return;
 
@@ -284,30 +280,19 @@ void XYPadComponent::paint(juce::Graphics& g)
 
 void XYPadComponent::resized()
 {
-    auto area = getLocalBounds().reduced(8);
-
-    // Header
-    auto header = area.removeFromTop(20);
-    titleLabel.setBounds(header.removeFromLeft(header.getWidth() / 2));
+    auto area = getLocalBounds().reduced(12, 8);
+    auto header = area.removeFromTop(22);
+    titleLabel.setBounds(header.removeFromLeft(60));
     coordsLabel.setBounds(header);
-
     area.removeFromTop(4);
 
-    // Bottom Controls Bar (REC, LOOP, CLR, Speed)
-    auto controls = area.removeFromBottom(42);
-    const int btnW = 40;
-
-    recButton.setBounds(controls.removeFromLeft(btnW).reduced(1, 8));
-    controls.removeFromLeft(2);
-    loopButton.setBounds(controls.removeFromLeft(btnW + 4).reduced(1, 8));
-    controls.removeFromLeft(2);
-    clearButton.setBounds(controls.removeFromLeft(btnW).reduced(1, 8));
-
-    controls.removeFromLeft(6);
-    auto speedArea = controls.removeFromRight(54);
-    speedLabel.setBounds(speedArea.removeFromBottom(12));
-    speedSlider.setBounds(speedArea);
-
-    area.removeFromBottom(4);
+    auto controls = area.removeFromRight(62);
+    area.removeFromRight(8);
     padBounds = area;
+    for (auto* b : { &recButton, &loopButton, &clearButton })
+    {
+        b->setBounds(controls.removeFromTop(26));
+        controls.removeFromTop(6);
+    }
+    speed.setBounds(controls.removeFromBottom(juce::jmin(92, controls.getHeight())));
 }

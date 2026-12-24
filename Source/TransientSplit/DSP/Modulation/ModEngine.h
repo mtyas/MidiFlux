@@ -211,6 +211,8 @@ public:
 
         // 6. Compute destination offsets
         matrix.calculateOffsets(srcVals, offsets);
+        for (size_t i = 0; i < srcVals.size(); ++i)
+            shownSources[i].store(srcVals[i], std::memory_order_relaxed);
     }
 
     float getOffset(ModDest dest) const noexcept
@@ -219,6 +221,12 @@ public:
         if (idx >= 0 && idx < ModMatrix::NumDestinations)
             return offsets[idx];
         return 0.0f;
+    }
+
+    /** What a source sends right now, for the editor */
+    float getSourceValue(int source) const noexcept
+    {
+        return source > 0 && source < ModMatrix::NumSources ? shownSources[static_cast<size_t>(source)].load(std::memory_order_relaxed) : 0.0f;
     }
 
     // Live state queries for UI visualizers
@@ -277,4 +285,5 @@ private:
 
     ModMatrix matrix;
     std::array<float, ModMatrix::NumDestinations> offsets;
+    std::array<std::atomic<float>, ModMatrix::NumSources> shownSources {};
 };

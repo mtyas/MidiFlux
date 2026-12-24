@@ -72,6 +72,9 @@ public:
         }
     }
 
+    /** How alike left and right are now: 1 the same, 0 unrelated, -1 opposite */
+    float getCorrelation() const noexcept { return smoothedCorr; }
+
 private:
     double currentSampleRate = 48000.0;
     int currentMaxBlock = 512;

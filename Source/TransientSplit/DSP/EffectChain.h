@@ -596,8 +596,8 @@ public:
                 {
                     case 0: return { "Drive", "%", 0.4f, 0.0f, 1.0f };
                     case 1: return { "Tone Focus", "Hz", 0.6f, 0.0f, 1.0f };
-                    case 2: return { "Mid Push", "%", 0.4f, 0.0f, 1.0f };
-                    case 3: return { "Warmth", "%", 0.5f, 0.0f, 1.0f };
+                    case 2: return { "Warmth", "%", 0.4f, 0.0f, 1.0f };
+                    case 3: return { "Dynamics", "%", 0.5f, 0.0f, 1.0f };
                     case 4: return { "Out Level", "%", 0.6f, 0.0f, 1.0f };
                 }
                 break;

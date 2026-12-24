@@ -1244,6 +1244,73 @@ void testHighQualityHarmonicSplit()
     std::cout << "PASSED!" << std::endl;
 }
 
+/** Every factory preset makes a sound, keeps its values when the window opens or is open, and every page can be drawn */
+void testFactoryPresetsAndEditor()
+{
+    TransientSplitProcessor plugin;
+    plugin.setPlayConfigDetails(2, 2, 48000.0, 512);
+    plugin.prepareToPlay(48000.0, 512);
+    const auto settings = [&plugin]
+    {
+        std::vector<float> all;
+        for (auto* p : plugin.getParameters())
+            all.push_back(p->getValue());
+        return all;
+    };
+    auto& presets = plugin.getPresetManager();
+    int tested = 0;
+    for (int preset = 0; preset < presets.getNumPresets(); ++preset)
+    {
+        if (!presets.isPresetFactory(preset))
+            continue;
+        ++tested;
+        presets.loadPreset(preset);
+        assert(presets.getCurrentPresetName() == presets.getPresetName(preset));
+        const auto loaded = settings();
+
+        juce::AudioBuffer<float> buffer(2, 512);
+        juce::MidiBuffer midi;
+        double energy = 0.0;
+        for (int block = 0; block < 100; ++block) // a drum hit twice a second
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                const double t = std::fmod((block * 512 + i) / 48000.0, 0.5);
+                const float x = static_cast<float>(0.6 * std::exp(-t * 14.0) * std::sin(2.0 * juce::MathConstants<double>::pi * 180.0 * t));
+                buffer.setSample(0, i, x);
+                buffer.setSample(1, i, x);
+            }
+            plugin.processBlock(buffer, midi);
+            energy += std::pow(buffer.getRMSLevel(0, 0, 512), 2.0);
+        }
+        assert(std::sqrt(energy / 100.0) > 0.01);
+
+        std::unique_ptr<juce::AudioProcessorEditor> editor(plugin.createEditor());
+        assert(settings() == loaded);
+        presets.loadPreset((preset + 1) % 8);
+        presets.loadPreset(preset); // with the window open
+        assert(settings() == loaded);
+        if (preset == 1)
+            for (const int width : { 900, 1500 })
+            {
+                editor->setSize(width, width * 860 / 1320);
+                assert(editor->createComponentSnapshot(editor->getLocalBounds()).isValid());
+            }
+    }
+    assert(tested == 8);
+
+    // The size of the window is part of the project
+    plugin.editorWidth = 1584;
+    juce::MemoryBlock project;
+    plugin.getStateInformation(project);
+    TransientSplitProcessor reopened;
+    reopened.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+    std::unique_ptr<juce::AudioProcessorEditor> editor(reopened.createEditor());
+    assert(editor->getWidth() == 1584);
+    assert(reopened.getPresetManager().getCurrentPresetName() == plugin.getPresetManager().getCurrentPresetName());
+    std::cout << "[PASS] Factory presets sound, and stay as they are with the window open" << std::endl;
+}
+
 int main()
 {
     std::cout << "============================================" << std::endl;
@@ -1277,6 +1344,7 @@ int main()
         testHighQualityDistortion();
         testSidechainSplitting();
         testHighQualityHarmonicSplit();
+        testFactoryPresetsAndEditor();
         if (testABCompare<TransientSplitProcessor>("Record") != 0) // a project never opens in the middle of a recording
             throw std::runtime_error("A/B compare");
         std::cout << "[PASS] Compare A and B" << std::endl;

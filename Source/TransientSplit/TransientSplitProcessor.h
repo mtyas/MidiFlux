@@ -48,6 +48,8 @@ public:
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
     ABCompare& getABCompare() noexcept { return abCompare; }
 
+    std::atomic<int> editorWidth { 0 }; // of the window when it was last open; 0 is the standard size
+
 private:
     static constexpr int MaxStep = 128; // short steps keep modulation smooth at any host buffer size
     juce::AudioBuffer<float> sidechain { 2, MaxStep };

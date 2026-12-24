@@ -1,262 +1,91 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <juce_audio_processors/juce_audio_processors.h>
-#include "../Parameters/ParameterIDs.h"
-#include "../DSP/TransientSplitEngine.h"
-#include "TransientLookAndFeel.h"
+#include "SplitPage.h"
 
-// 1. Mid / Side & Stereo Panel
-class MidSidePanelComponent : public juce::Component
+/** Left, right, middle and sides */
+class MidSidePanelComponent : public SplitPage
 {
 public:
-    MidSidePanelComponent(juce::AudioProcessorValueTreeState& apvts)
+    MidSidePanelComponent(omni::State& s, TransientSplitEngine& e)
+        : SplitPage(s, e, "Mid / side", "Takes the stereo picture apart: left and right, or what is in the middle and what is at the sides")
     {
-        setupDial(widthSlider, widthLabel, "STEREO WIDTH", juce::Colour(0xff38bdf8));
-        setupDial(balSlider, balLabel, "L / R BALANCE", juce::Colour(0xff818cf8));
-
-        widthAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::midSideWidth.getParamID(), widthSlider);
-        balAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::midSideBalance.getParamID(), balSlider);
+        auto* width = addKnob("Side width", juce::Colour(0xff38bdf8), omni::Unit::percent, IDs::midSideWidth, "How strong the Side part is. 100%: as it comes in");
+        auto* balance = addKnob("L / R balance", juce::Colour(0xff818cf8), omni::Unit::pan, IDs::midSideBalance, "Turns the left or the right down before they are split");
+        addOutput(7, "Left", juce::Colour(0xff60a5fa));
+        addOutput(8, "Right", juce::Colour(0xff818cf8));
+        addOutput(9, "Mid", juce::Colour(0xff34d399));
+        addOutput(10, "Side", juce::Colour(0xffc084fc));
+        setGraphs(std::make_unique<StereoFieldGraph>(s, e, true, width, balance), nullptr);
+        graph->setTooltip("The sound as a stereo picture. Drag the right dot to make the sides wider, the top dot to turn the balance");
     }
-
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced(20, 16);
-        const int colW = area.getWidth() / 2;
-
-        auto leftBox = area.removeFromLeft(colW).reduced(15, 0);
-        widthLabel.setBounds(leftBox.removeFromTop(16));
-        widthSlider.setBounds(leftBox);
-
-        auto rightBox = area.reduced(15, 0);
-        balLabel.setBounds(rightBox.removeFromTop(16));
-        balSlider.setBounds(rightBox);
-    }
-
-    void paint(juce::Graphics& g) override
-    {
-        g.fillAll(juce::Colour(0xff12151d));
-        g.setColour(juce::Colour(0xff222736));
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(4.0f), 6.0f, 1.0f);
-
-        g.setColour(juce::Colour(0xff38bdf8));
-        g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        g.drawText("MID / SIDES & STEREO SPLITTING", getLocalBounds().removeFromTop(24), juce::Justification::centred);
-    }
-
-private:
-    void setupDial(juce::Slider& s, juce::Label& l, const juce::String& text, const juce::Colour& col)
-    {
-        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 14);
-        s.getProperties().set("accentColor", col.toString());
-        addAndMakeVisible(s);
-
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        l.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-        l.setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(l);
-    }
-
-    juce::Slider widthSlider, balSlider;
-    juce::Label widthLabel, balLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> widthAttachment, balAttachment;
 };
 
-// 2. Dynamic Splitter Panel (Loud vs Quiet)
-class DynamicSplitterPanelComponent : public juce::Component
+/** Loud and quiet */
+class DynamicSplitterPanelComponent : public SplitPage
 {
 public:
-    DynamicSplitterPanelComponent(juce::AudioProcessorValueTreeState& apvts)
+    DynamicSplitterPanelComponent(omni::State& s, TransientSplitEngine& e)
+        : SplitPage(s, e, "Dynamic split", "Loud sounds, above the threshold, become Dyn High; quiet ones, below it, Dyn Low")
     {
-        setupDial(threshSlider, threshLabel, "THRESHOLD", juce::Colour(0xfff59e0b));
-        setupDial(attSlider, attLabel, "ATTACK", juce::Colour(0xfffbbf24));
-        setupDial(relSlider, relLabel, "RELEASE", juce::Colour(0xfff59e0b));
-        setupDial(kneeSlider, kneeLabel, "KNEE", juce::Colour(0xffd97706));
-
-        threshAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::dynSplitThreshold.getParamID(), threshSlider);
-        attAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::dynSplitAttack.getParamID(), attSlider);
-        relAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::dynSplitRelease.getParamID(), relSlider);
-        kneeAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::dynSplitKnee.getParamID(), kneeSlider);
+        using U = omni::Unit;
+        const juce::Colour loud(0xfffbbf24), quiet(0xff60a5fa);
+        auto* threshold = addKnob("Threshold", TransientLookAndFeel::textBright, U::dB, IDs::dynSplitThreshold, "The level between Dyn Low and Dyn High");
+        addKnob("Attack", loud, U::ms, IDs::dynSplitAttack, "How fast a sound that gets louder moves to Dyn High");
+        addKnob("Release", loud, U::ms, IDs::dynSplitRelease, "How fast a sound that gets quieter moves back to Dyn Low");
+        auto* knee = addKnob("Knee", loud, U::dB, IDs::dynSplitKnee, "How wide the change from Dyn Low to Dyn High is. Small: a hard switch");
+        knee->setTextFunctions([](double v) { return omni::num(v, 1) + " dB"; }, [](const juce::String& t) { return omni::fromText(t, omni::Unit::dB); });
+        addOutput(11, "Dyn High", loud);
+        addOutput(12, "Dyn Low", quiet);
+        setGraphs(std::make_unique<LevelHistoryGraph>(s, e, DisplayFeed::Loud, loud, "Dyn High", DisplayFeed::Quiet, quiet, "Dyn Low", IDs::dynSplitThreshold, threshold),
+                  std::make_unique<LoudCurveGraph>(s, e, threshold, knee));
+        graph->setTooltip("The last three seconds. Drag the line to set the threshold");
+        side->setTooltip("The white dot is the level now. Drag the middle dot for the threshold, the top one for the knee");
     }
-
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced(20, 16);
-        const int colW = area.getWidth() / 4;
-
-        auto box1 = area.removeFromLeft(colW).reduced(10, 0);
-        threshLabel.setBounds(box1.removeFromTop(16)); threshSlider.setBounds(box1);
-
-        auto box2 = area.removeFromLeft(colW).reduced(10, 0);
-        attLabel.setBounds(box2.removeFromTop(16)); attSlider.setBounds(box2);
-
-        auto box3 = area.removeFromLeft(colW).reduced(10, 0);
-        relLabel.setBounds(box3.removeFromTop(16)); relSlider.setBounds(box3);
-
-        auto box4 = area.reduced(10, 0);
-        kneeLabel.setBounds(box4.removeFromTop(16)); kneeSlider.setBounds(box4);
-    }
-
-    void paint(juce::Graphics& g) override
-    {
-        g.fillAll(juce::Colour(0xff12151d));
-        g.setColour(juce::Colour(0xff222736));
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(4.0f), 6.0f, 1.0f);
-
-        g.setColour(juce::Colour(0xfff59e0b));
-        g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        g.drawText("DYNAMIC AMPLITUDE SPLITTING (LOUD / PEAKS VS QUIET / FLOOR)", getLocalBounds().removeFromTop(24), juce::Justification::centred);
-    }
-
-private:
-    void setupDial(juce::Slider& s, juce::Label& l, const juce::String& text, const juce::Colour& col)
-    {
-        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 14);
-        s.getProperties().set("accentColor", col.toString());
-        addAndMakeVisible(s);
-
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        l.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-        l.setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(l);
-    }
-
-    juce::Slider threshSlider, attSlider, relSlider, kneeSlider;
-    juce::Label threshLabel, attLabel, relLabel, kneeLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> threshAttachment, attAttachment, relAttachment, kneeAttachment;
 };
 
-// 3. Spectral & Harmonic Decomposition Panel
-class SpectralHarmonicPanelComponent : public juce::Component
+/** Tones and noise */
+class SpectralHarmonicPanelComponent : public SplitPage
 {
 public:
-    SpectralHarmonicPanelComponent(juce::AudioProcessorValueTreeState& apvts)
+    SpectralHarmonicPanelComponent(omni::State& s, TransientSplitEngine& e)
+        : SplitPage(s, e, "Harmonic split", "Tones and notes become Harmonic; breath, hiss and scratches become Noise")
     {
-        setupDial(sensSlider, sensLabel, "SENSITIVITY", juce::Colour(0xffa855f7));
-        setupDial(focusSlider, focusLabel, "SPECTRAL FOCUS", juce::Colour(0xffc084fc));
-        setupDial(smoothSlider, smoothLabel, "SMOOTHING", juce::Colour(0xffa855f7));
-
-        sensAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::spectralHarmonicSens.getParamID(), sensSlider);
-        focusAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::spectralFocus.getParamID(), focusSlider);
-        smoothAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::spectralSmoothing.getParamID(), smoothSlider);
-
-        hqButton.getProperties().set("accentColor", juce::Colour(0xffa855f7).toString());
-        hqButton.setTooltip("Split each frequency on its own: much cleaner, but it delays the sound by about 75 ms. Your DAW makes up for "
-                            "that when it plays back; leave it off to play live");
-        addAndMakeVisible(hqButton);
-        hqAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::spectralHq.getParamID(), hqButton);
-    }
-
-    void resized() override
-    {
-        hqButton.setBounds(getWidth() - 64, 5, 54, 20);
-        auto area = getLocalBounds().reduced(20, 16);
-        const int colW = area.getWidth() / 3;
-
-        auto box1 = area.removeFromLeft(colW).reduced(12, 0);
-        sensLabel.setBounds(box1.removeFromTop(16)); sensSlider.setBounds(box1);
-
-        auto box2 = area.removeFromLeft(colW).reduced(12, 0);
-        focusLabel.setBounds(box2.removeFromTop(16)); focusSlider.setBounds(box2);
-
-        auto box3 = area.reduced(12, 0);
-        smoothLabel.setBounds(box3.removeFromTop(16)); smoothSlider.setBounds(box3);
-    }
-
-    void paint(juce::Graphics& g) override
-    {
-        g.fillAll(juce::Colour(0xff12151d));
-        g.setColour(juce::Colour(0xff222736));
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(4.0f), 6.0f, 1.0f);
-
-        g.setColour(juce::Colour(0xffa855f7));
-        g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        g.drawText("SPECTRAL & HARMONIC DECOMPOSITION (TONAL / HARMONIC VS NOISE / RESIDUAL)", getLocalBounds().removeFromTop(24), juce::Justification::centred);
+        const juce::Colour purple(0xffb57bff);
+        auto* sensitivity = addKnob("Sensitivity", TransientLookAndFeel::textBright, omni::Unit::percent, IDs::spectralHarmonicSens, "Higher: more of the sound counts as Harmonic");
+        auto* focus = addKnob("Focus", purple, omni::Unit::percent, IDs::spectralFocus, "Lower: only clear tones reach Harmonic");
+        addKnob("Smoothing", purple, omni::Unit::ms, IDs::spectralSmoothing, "Slower changes between the two, with fewer artefacts");
+        addOutput(13, "Harmonic", purple);
+        addOutput(14, "Noise", juce::Colour(0xff94a3b8));
+        setGraphs(std::make_unique<HarmonicSpectrumGraph>(s, e), std::make_unique<TonalCurveGraph>(s, sensitivity, focus));
+        side->setTooltip("Drag the lower dot for the sensitivity, the upper one for the focus");
+        hq.getProperties().set("accentColor", purple.toString());
+        hq.setTooltip("Split each frequency on its own: much cleaner, but it delays the sound by about 75 ms. Your DAW makes up for that when it plays back; leave it off to play live");
+        hq.setSize(110, 24);
+        addAndMakeVisible(hq);
+        hqAttachment = std::make_unique<omni::State::ButtonAttachment>(s, IDs::spectralHq.getParamID(), hq);
+        extras = { &hq };
     }
 
 private:
-    void setupDial(juce::Slider& s, juce::Label& l, const juce::String& text, const juce::Colour& col)
-    {
-        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 14);
-        s.getProperties().set("accentColor", col.toString());
-        addAndMakeVisible(s);
-
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        l.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-        l.setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(l);
-    }
-
-    juce::Slider sensSlider, focusSlider, smoothSlider;
-    juce::Label sensLabel, focusLabel, smoothLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sensAttachment, focusAttachment, smoothAttachment;
-    juce::ToggleButton hqButton { "HQ" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> hqAttachment;
+    juce::ToggleButton hq { "HIGH QUALITY" };
+    std::unique_ptr<omni::State::ButtonAttachment> hqAttachment;
 };
 
-// 4. Phase & Spatial Splitting Panel
-class PhaseSpatialPanelComponent : public juce::Component
+/** What left and right share, and what only one of them has */
+class PhaseSpatialPanelComponent : public SplitPage
 {
 public:
-    PhaseSpatialPanelComponent(juce::AudioProcessorValueTreeState& apvts)
+    PhaseSpatialPanelComponent(omni::State& s, TransientSplitEngine& e)
+        : SplitPage(s, e, "Phase & spatial split", "What left and right have in common becomes In-Phase; rooms, reverb and wide effects become Spatial")
     {
-        setupDial(threshSlider, threshLabel, "SPATIAL THRESH", juce::Colour(0xff10b981));
-        setupDial(winSlider, winLabel, "WINDOW", juce::Colour(0xff34d399));
-        setupDial(spreadSlider, spreadLabel, "SPREAD", juce::Colour(0xff10b981));
-
-        threshAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::phaseSpatialThresh.getParamID(), threshSlider);
-        winAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::phaseSpatialWindow.getParamID(), winSlider);
-        spreadAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::phaseSpatialSpread.getParamID(), spreadSlider);
+        const juce::Colour green(0xff34d399), pink(0xfff472b6);
+        auto* threshold = addKnob("Threshold", TransientLookAndFeel::textBright, omni::Unit::percent, IDs::phaseSpatialThresh, "How alike left and right must be to count as In-Phase");
+        addKnob("Window", green, omni::Unit::ms, IDs::phaseSpatialWindow, "How long a piece of sound is compared at a time. Longer: calmer");
+        addKnob("Spread", pink, omni::Unit::percent, IDs::phaseSpatialSpread, "Level of the Spatial part");
+        addOutput(15, "In-Phase", green);
+        addOutput(16, "Spatial", pink);
+        setGraphs(std::make_unique<CorrelationGraph>(s, e, threshold), std::make_unique<StereoFieldGraph>(s, e, false), 0.3f);
+        graph->setTooltip("How alike left and right were in the last three seconds. Drag the line to set the threshold");
+        side->setTooltip("The sound as a stereo picture: up is the middle, across is the sides");
     }
-
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced(20, 16);
-        const int colW = area.getWidth() / 3;
-
-        auto box1 = area.removeFromLeft(colW).reduced(12, 0);
-        threshLabel.setBounds(box1.removeFromTop(16)); threshSlider.setBounds(box1);
-
-        auto box2 = area.removeFromLeft(colW).reduced(12, 0);
-        winLabel.setBounds(box2.removeFromTop(16)); winSlider.setBounds(box2);
-
-        auto box3 = area.reduced(12, 0);
-        spreadLabel.setBounds(box3.removeFromTop(16)); spreadSlider.setBounds(box3);
-    }
-
-    void paint(juce::Graphics& g) override
-    {
-        g.fillAll(juce::Colour(0xff12151d));
-        g.setColour(juce::Colour(0xff222736));
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(4.0f), 6.0f, 1.0f);
-
-        g.setColour(juce::Colour(0xff10b981));
-        g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        g.drawText("PHASE & SPATIAL SPLITTING (IN-PHASE MONO VS SPATIAL DIFFUSE)", getLocalBounds().removeFromTop(24), juce::Justification::centred);
-    }
-
-private:
-    void setupDial(juce::Slider& s, juce::Label& l, const juce::String& text, const juce::Colour& col)
-    {
-        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 14);
-        s.getProperties().set("accentColor", col.toString());
-        addAndMakeVisible(s);
-
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        l.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-        l.setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(l);
-    }
-
-    juce::Slider threshSlider, winSlider, spreadSlider;
-    juce::Label threshLabel, winLabel, spreadLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> threshAttachment, winAttachment, spreadAttachment;
 };

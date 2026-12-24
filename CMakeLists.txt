@@ -198,7 +198,6 @@ target_sources(CrossMod PRIVATE
     Source/CrossMod/UI/CrossModVisualizer.h
     Source/CrossMod/UI/CrossModVisualizer.cpp
     Source/CrossMod/UI/ModMatrixComponent.h
-    Source/CrossMod/UI/ModMatrixComponent.cpp
     Source/CrossMod/UI/FxSectionComponent.h
     Source/CrossMod/UI/FxSectionComponent.cpp
     Source/CrossMod/UI/CrossModEditor.h
@@ -320,27 +319,27 @@ target_sources(OmniSplit PRIVATE
     Source/TransientSplit/Presets/PresetManager.h
     Source/TransientSplit/Presets/PresetManager.cpp
     Source/TransientSplit/UI/TransientLookAndFeel.h
+    Source/TransientSplit/UI/OmniTools.h
+    Source/TransientSplit/UI/OmniKnob.h
+    Source/TransientSplit/UI/OmniGraph.h
+    Source/TransientSplit/UI/SplitGraphs.h
+    Source/TransientSplit/UI/SplitPage.h
+    Source/TransientSplit/UI/ModGraphs.h
+    Source/TransientSplit/UI/ModSourceStrip.h
+    Source/TransientSplit/UI/EffectValues.h
+    Source/TransientSplit/UI/EffectGraph.h
+    Source/TransientSplit/DSP/DisplayFeed.h
     Source/TransientSplit/UI/TransientLookAndFeel.cpp
-    Source/TransientSplit/UI/RealtimeVisualizer.h
-    Source/TransientSplit/UI/RealtimeVisualizer.cpp
     Source/TransientSplit/UI/FilterBankPanelComponent.h
-    Source/TransientSplit/UI/FilterBankPanelComponent.cpp
     Source/TransientSplit/UI/TransientSplitPanelComponent.h
-    Source/TransientSplit/UI/TransientSplitPanelComponent.cpp
     Source/TransientSplit/UI/AdvancedPreProcessorsComponent.h
     Source/TransientSplit/UI/AudioRoutingDiagramComponent.h
     Source/TransientSplit/UI/AudioRoutingDiagramComponent.cpp
     Source/TransientSplit/UI/PreProcessorsCombinedComponent.h
     Source/TransientSplit/UI/EffectSlotComponent.h
     Source/TransientSplit/UI/EffectSlotComponent.cpp
-    Source/TransientSplit/UI/ChainRackComponent.h
-    Source/TransientSplit/UI/ChainRackComponent.cpp
-    Source/TransientSplit/UI/SplitControlsComponent.h
-    Source/TransientSplit/UI/SplitControlsComponent.cpp
     Source/TransientSplit/UI/ModulatorsPanelComponent.h
-    Source/TransientSplit/UI/ModulatorsPanelComponent.cpp
     Source/TransientSplit/UI/ModMatrixComponent.h
-    Source/TransientSplit/UI/ModMatrixComponent.cpp
     Source/TransientSplit/UI/XYPadComponent.h
     Source/TransientSplit/UI/XYPadComponent.cpp
     Source/TransientSplit/UI/TransientSplitEditor.h

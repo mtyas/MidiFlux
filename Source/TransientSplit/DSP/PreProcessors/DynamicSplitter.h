@@ -90,6 +90,9 @@ public:
         }
     }
 
+    /** How loud the splitter thinks the sound is now */
+    float getLevel() const noexcept { return std::max(envL, envR); }
+
 private:
     double currentSampleRate = 48000.0;
     int currentMaxBlock = 512;

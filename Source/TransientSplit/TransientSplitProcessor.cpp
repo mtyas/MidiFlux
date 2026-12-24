@@ -104,7 +104,10 @@ void TransientSplitProcessor::updateEngineParameters(int numSamples)
         const int div = static_cast<int>(subdivId->load());
         float sm = smoothId->load();
         r = std::clamp(r + mod.getOffset(rateModDest), 0.01f, 50.0f);
-        lfo.setParameters(static_cast<LfoWaveform>(w), r, s, div, sm);
+        // The menu has one sawtooth, the engine two
+        static constexpr LfoWaveform waves[] = { LfoWaveform::Sine, LfoWaveform::Triangle, LfoWaveform::SawUp,
+                                                 LfoWaveform::Square, LfoWaveform::SampleAndHold, LfoWaveform::RandomSmooth };
+        lfo.setParameters(waves[std::clamp(w, 0, 5)], r, s, div, sm);
     };
 
     updateLfo(mod.getLFO1(), raw.lfo1Wave, raw.lfo1Rate, raw.lfo1Sync, raw.lfo1Subdiv, raw.lfo1Smooth, ModDest::LFO1_Rate);
@@ -471,6 +474,8 @@ void TransientSplitProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
+    if (const int width = editorWidth.load(); width > 0)
+        xml->setAttribute("editorWidth", width);
     copyXmlToBinary(*xml, destData);
 }
 
@@ -479,6 +484,9 @@ void TransientSplitProcessor::setStateInformation(const void* data, int sizeInBy
     std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
     if (xmlState != nullptr && xmlState->hasTagName(apvts.state.getType()))
     {
+        if (const int width = xmlState->getIntAttribute("editorWidth"); width > 0)
+            editorWidth = width;
+        xmlState->removeAttribute("editorWidth");
         auto state = juce::ValueTree::fromXml(*xmlState);
         SavedState::upgrade(state);
         SavedState::fillMissing(state, apvts);
