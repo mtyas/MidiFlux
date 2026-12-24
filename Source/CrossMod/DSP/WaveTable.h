@@ -6,6 +6,7 @@
 #include <cmath>
 #include <memory>
 #include <vector>
+#include <algorithm>
 
 /** The shapes of a drawn or loaded oscillator wave: up to 64 single cycles to morph between */
 struct WaveFrames
@@ -84,7 +85,7 @@ struct WaveFrames
         const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
         if (reader == nullptr || reader->numChannels == 0)
             return {};
-        const int length = (int) juce::jmin<juce::int64>(reader->lengthInSamples, (juce::int64) size * 1024);
+        const int length = (int) std::min<juce::int64>(reader->lengthInSamples, (juce::int64) size * 1024);
         juce::AudioBuffer<float> audio((int) reader->numChannels, length);
         reader->read(&audio, 0, length, 0, true, true);
         return fromSamples({ audio.getReadPointer(0), audio.getReadPointer(0) + length });

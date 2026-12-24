@@ -8,6 +8,7 @@
 #include <cstring>
 #include <functional>
 #include <vector>
+#include <algorithm>
 
 /** Always remembers the MIDI that was last played, so a pattern can be kept after hearing it.
     The audio thread writes without locks or allocations; the window reads. */
@@ -170,7 +171,7 @@ private:
         const auto after = written.load(std::memory_order_acquire);
         const auto oldestSafe = after > capacity ? after - capacity : 0;
         if (oldestSafe > begin)
-            result.erase(result.begin(), result.begin() + static_cast<std::ptrdiff_t>(juce::jmin<juce::uint64>(oldestSafe - begin, result.size())));
+            result.erase(result.begin(), result.begin() + static_cast<std::ptrdiff_t>(std::min<juce::uint64>(oldestSafe - begin, result.size())));
         return result;
     }
 
