@@ -69,6 +69,7 @@ private:
     juce::Label outGainLabel;
 
     juce::ToggleButton limiterButton { "LIMITER" };
+    juce::ToggleButton hqButton { "HQ" };
     juce::ComboBox outputRoutingCombo;
 
     juce::ComboBox listenCombo;
@@ -85,6 +86,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> outputRoutingAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> listenAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> hqAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> differenceAttachment;
 
     // Top Navigation Tabs (in user's exact requested order)

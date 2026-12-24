@@ -107,6 +107,9 @@ TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
 
     limiterButton.getProperties().set("accentColor", juce::Colour(0xffff9500).toString());
     addAndMakeVisible(limiterButton);
+    hqButton.getProperties().set("accentColor", juce::Colour(0xff38bdf8).toString());
+    hqButton.setTooltip("High quality: runs the distortion effects at four times the sample rate, for cleaner highs. Uses more CPU.");
+    addAndMakeVisible(hqButton);
 
     outputRoutingCombo.addItem("Stereo Mix (2 Ch)", 1);
     outputRoutingCombo.addItem("Split Direct (4 Ch)", 2);
@@ -142,6 +145,7 @@ TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
     limiterAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::masterLimiter.getParamID(), limiterButton);
     outputRoutingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, IDs::outputRoutingMode.getParamID(), outputRoutingCombo);
     listenAttachment        = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, IDs::listen.getParamID(), listenCombo);
+    hqAttachment            = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::hqDistortion.getParamID(), hqButton);
     matchAttachment         = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::loudnessMatch.getParamID(), matchButton);
     differenceAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::difference.getParamID(), differenceButton);
 
@@ -393,7 +397,9 @@ void TransientSplitEditor::resized()
 
     masterArea.removeFromLeft(8);
     auto mRight = masterArea;
-    limiterButton.setBounds(mRight.removeFromTop(24));
+    auto switchRow = mRight.removeFromTop(24);
+    hqButton.setBounds(switchRow.removeFromRight(50));
+    limiterButton.setBounds(switchRow);
     mRight.removeFromTop(4);
     outputRoutingCombo.setBounds(mRight.removeFromTop(22));
 

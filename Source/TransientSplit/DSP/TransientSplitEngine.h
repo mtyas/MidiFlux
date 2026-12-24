@@ -261,6 +261,16 @@ public:
         outputDifference = differenceOnly;
     }
 
+    /** Runs the distortion effects at four times the sample rate, which removes most aliasing */
+    void setHighQualityDistortion(bool on)
+    {
+        for (int i = 0; i < EffectChain::NumSlots; ++i)
+        {
+            transientChain.getSlot(i).setHighQuality(on);
+            sustainChain.getSlot(i).setHighQuality(on);
+        }
+    }
+
     float getMatchGainDb() const noexcept { return 20.0f * std::log10(matchGainShown.load(std::memory_order_relaxed)); }
 
     void setHostBpm(double bpm) { modEngine.setBpm(bpm); }
@@ -269,7 +279,8 @@ public:
     void process(juce::AudioBuffer<float>& mainBuffer,
                  juce::AudioBuffer<float>* aux1Buffer = nullptr,
                  juce::AudioBuffer<float>* aux2Buffer = nullptr,
-                 juce::AudioBuffer<float>* aux3Buffer = nullptr)
+                 juce::AudioBuffer<float>* aux3Buffer = nullptr,
+                 const float* const* sidechain = nullptr)
     {
         const int numSamples = mainBuffer.getNumSamples();
         const int numChannels = mainBuffer.getNumChannels();
@@ -299,7 +310,8 @@ public:
         extractor.process(inL, (numChannels > 1) ? inR : nullptr,
                           transBufferL.data(), transBufferR.data(),
                           sustBufferL.data(), sustBufferR.data(),
-                          numSamples, dryBufferL.data(), dryBufferR.data());
+                          numSamples, dryBufferL.data(), dryBufferR.data(),
+                          sidechain ? sidechain[0] : nullptr, sidechain ? sidechain[1] : nullptr);
         if (numChannels == 1)
             std::copy_n(dryBufferL.data(), numSamples, dryBufferR.data());
 
@@ -352,7 +364,8 @@ public:
         dynamicSplitter.process(inL, (numChannels > 1) ? inR : nullptr,
                                 dynHighBufferL.data(), dynHighBufferR.data(),
                                 dynLowBufferL.data(), dynLowBufferR.data(),
-                                numSamples);
+                                numSamples,
+                                sidechain ? sidechain[0] : nullptr, sidechain ? sidechain[1] : nullptr);
 
         // Run Spectral & Harmonic Decomposition
         spectralSplitter.process(inL, (numChannels > 1) ? inR : nullptr,

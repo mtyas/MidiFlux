@@ -36,6 +36,7 @@
 #include "Effects/ReverbPlateEffect.h"
 #include "Effects/ReverbSpringEffect.h"
 #include "Effects/ReverbShimmerEffect.h"
+#include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <memory>
 
@@ -65,6 +66,14 @@ public:
         fuzzOct = std::make_unique<FuzzOctaveEffect>();
         overdrive = std::make_unique<OverdriveEffect>();
         tapeSat = std::make_unique<TapeEffect>();
+
+        oversampled = { std::make_unique<DistortionHardClipEffect>(),
+                        std::make_unique<DistortionTubeEffect>(),
+                        std::make_unique<DistortionWavefolderEffect>(),
+                        std::make_unique<FuzzGermaniumEffect>(),
+                        std::make_unique<FuzzOctaveEffect>(),
+                        std::make_unique<OverdriveEffect>(),
+                        std::make_unique<TapeEffect>() };
 
         // 4. Lo-Fi & Glitch
         bitcrush = std::make_unique<BitcrushEffect>();
@@ -115,6 +124,11 @@ public:
         overdrive->prepare(sampleRate, maxBlockSize);
         tapeSat->prepare(sampleRate, maxBlockSize);
 
+        // Second copies at four times the rate, so that HQ can be switched while playing
+        oversampler.initProcessing(static_cast<size_t>(std::max(1, maxBlockSize)));
+        for (auto& effect : oversampled)
+            effect->prepare(sampleRate * 4.0, maxBlockSize * 4);
+
         bitcrush->prepare(sampleRate, maxBlockSize);
         glitchStutter->prepare(sampleRate, maxBlockSize);
         glitchTapeStop->prepare(sampleRate, maxBlockSize);
@@ -159,6 +173,8 @@ public:
         fuzzOct->reset();
         overdrive->reset();
         tapeSat->reset();
+
+        resetOversampled();
 
         bitcrush->reset();
         glitchStutter->reset();
@@ -205,6 +221,9 @@ public:
         overdrive->setBpm(bpm);
         tapeSat->setBpm(bpm);
 
+        for (auto& effect : oversampled)
+            effect->setBpm(bpm);
+
         bitcrush->setBpm(bpm);
         glitchStutter->setBpm(bpm);
         glitchTapeStop->setBpm(bpm);
@@ -229,8 +248,17 @@ public:
         revShimmer->setBpm(bpm);
     }
 
+    void setHighQuality(bool on)
+    {
+        if (on && !highQuality)
+            resetOversampled();
+        highQuality = on;
+    }
+
     void setType(EffectType newType)
     {
+        if (newType != currentType && highQuality)
+            resetOversampled();
         currentType = newType;
     }
 
@@ -296,7 +324,9 @@ public:
 
     void setParameters(float p1, float p2, float p3, float p4, float p5, float mix)
     {
-        auto* eff = getActiveEffect();
+        auto* eff = getOversampledEffect();
+        if (eff == nullptr)
+            eff = getActiveEffect();
         if (eff != nullptr)
             eff->setParameters(p1, p2, p3, p4, p5, mix);
     }
@@ -317,8 +347,19 @@ public:
         if (!isBypassed && currentType != EffectType::Bypass)
         {
             auto* eff = getActiveEffect();
-            if (eff != nullptr)
+            if (auto* hq = getOversampledEffect(); hq != nullptr && right != nullptr)
+            {
+                // The effect mixes in the dry signal itself, so both take the same path through the filters
+                float* channels[] = { left, right };
+                juce::dsp::AudioBlock<float> block(channels, 2, static_cast<size_t>(numSamples));
+                auto up = oversampler.processSamplesUp(block);
+                hq->process(up.getChannelPointer(0), up.getChannelPointer(1), static_cast<int>(up.getNumSamples()));
+                oversampler.processSamplesDown(block);
+            }
+            else if (eff != nullptr)
+            {
                 eff->process(left, right, numSamples);
+            }
         }
 
         if (outGainLinear != 1.0f)
@@ -329,6 +370,13 @@ public:
                 if (right) right[i] *= outGainLinear;
             }
         }
+    }
+
+    /** The four times oversampled copy of a distortion, if HQ is on and the slot holds one */
+    BaseEffect* getOversampledEffect() noexcept
+    {
+        const int index = static_cast<int>(currentType) - static_cast<int>(EffectType::DistortionHardClip);
+        return highQuality && index >= 0 && index < static_cast<int>(oversampled.size()) ? oversampled[static_cast<size_t>(index)].get() : nullptr;
     }
 
     BaseEffect* getActiveEffect()
@@ -786,6 +834,18 @@ public:
     }
 
 private:
+    void resetOversampled()
+    {
+        oversampler.reset();
+        for (auto& effect : oversampled)
+            effect->reset();
+    }
+
+    // In the order of EffectType, from DistortionHardClip to TapeSat
+    std::array<std::unique_ptr<BaseEffect>, 7> oversampled;
+    juce::dsp::Oversampling<float> oversampler { 2, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false };
+    bool highQuality = false;
+
     EffectType currentType = EffectType::Bypass;
     bool isBypassed = false;
     float inGainLinear = 1.0f;

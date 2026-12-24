@@ -37,7 +37,8 @@ public:
     void process(const float* inL, const float* inR,
                  float* highL, float* highR,
                  float* lowL, float* lowR,
-                 int numSamples)
+                 int numSamples,
+                 const float* detectL = nullptr, const float* detectR = nullptr)
     {
         if (numSamples <= 0 || !inL) return;
 
@@ -48,8 +49,8 @@ public:
             const float l = inL[i];
             const float r = inR ? inR[i] : l;
 
-            const float absL = std::abs(l);
-            const float absR = std::abs(r);
+            const float absL = std::abs(detectL ? detectL[i] : l);
+            const float absR = std::abs(detectR ? detectR[i] : r);
 
             // Envelope tracking
             if (absL > envL)

@@ -15,6 +15,7 @@
 #include "../Source/TransientSplit/DSP/Effects/DelayPingPongEffect.h"
 #include "../Source/TransientSplit/Parameters/ParameterIDs.h"
 #include "../Source/TransientSplit/Presets/FactoryPresets.h"
+#include "../Source/TransientSplit/TransientSplitProcessor.h"
 #include <iostream>
 #include "AllocationCounter.h"
 #include <cassert>
@@ -1008,6 +1009,156 @@ void testOldProjectsKeepTheirRouting()
     std::cout << "PASSED!" << std::endl;
 }
 
+/** Level of everything that is not a multiple of the played frequency, relative to the played note */
+static double measureAliasing(EffectType type, bool hq, double frequency)
+{
+    const double sampleRate = 48000.0;
+    EffectSlot slot;
+    slot.prepare(sampleRate, 128);
+    slot.setBypassed(false);
+    slot.setHighQuality(hq);
+    slot.setType(type);
+    slot.setLevels(0.0f, 0.0f);
+
+    constexpr int order = 14, size = 1 << order;
+    const int cycles = juce::roundToInt(frequency * size / sampleRate); // whole cycles, so harmonics fall on single bins
+    std::vector<float> left(size * 2), right(size * 2), spectrum(size * 2, 0.0f);
+    for (int i = 0; i < size * 2; ++i)
+        left[(size_t) i] = right[(size_t) i] = 0.5f * (float) std::sin(juce::MathConstants<double>::twoPi * cycles * i / size);
+    for (int pos = 0; pos < size * 2; pos += 128)
+    {
+        slot.setParameters(0.7f, 1.0f, 0.5f, 0.3f, 0.5f, 1.0f);
+        slot.process(left.data() + pos, right.data() + pos, 128);
+    }
+    std::copy_n(left.begin() + size, size, spectrum.begin());
+    juce::dsp::FFT(order).performFrequencyOnlyForwardTransform(spectrum.data());
+
+    double wanted = 0.0, other = 0.0;
+    for (int bin = 8; bin < size * 18000 / 48000; ++bin)
+        (bin % cycles == 0 ? wanted : other) += spectrum[(size_t) bin] * spectrum[(size_t) bin];
+    return 10.0 * std::log10(other / wanted + 1.0e-20);
+}
+
+void testHighQualityDistortion()
+{
+    std::cout << "Testing HQ distortion..." << std::endl;
+    for (const auto type : { EffectType::DistortionHardClip, EffectType::DistortionTube, EffectType::DistortionWavefolder,
+                             EffectType::FuzzGermanium, EffectType::FuzzOctave, EffectType::Overdrive })
+    {
+        const double normal = measureAliasing(type, false, 5273.0), hq = measureAliasing(type, true, 5273.0);
+        std::cout << "  - " << EffectSlot::getEffectName(type) << ": aliasing " << normal << " dB, with HQ " << hq << " dB" << std::endl;
+        assert(hq < normal - 6.0 || hq < -60.0);
+    }
+
+    // Low notes keep their level, and other effects are not touched
+    const auto level = [](EffectType type, bool hq)
+    {
+        EffectSlot slot;
+        slot.prepare(48000.0, 128);
+        slot.setBypassed(false);
+        slot.setHighQuality(hq);
+        slot.setType(type);
+        double sum = 0.0;
+        for (int block = 0; block < 200; ++block)
+        {
+            float left[128], right[128];
+            for (int i = 0; i < 128; ++i)
+                left[i] = right[i] = 0.3f * (float) std::sin((block * 128 + i) * 0.02);
+            slot.setParameters(0.5f, 0.6f, 0.5f, 0.3f, 0.5f, 1.0f);
+            slot.process(left, right, 128);
+            if (block > 50)
+                for (const float x : left) sum += x * x;
+        }
+        return 10.0 * std::log10(sum);
+    };
+    for (int t = 10; t <= 16; ++t)
+        assert(std::abs(level(static_cast<EffectType>(t), true) - level(static_cast<EffectType>(t), false)) < 0.6);
+    assert(level(EffectType::EqualizerTilt, true) == level(EffectType::EqualizerTilt, false));
+    std::cout << "PASSED!" << std::endl;
+}
+
+void testSidechainSplitting()
+{
+    std::cout << "Testing splitting from the sidechain... ";
+    const juce::ScopedJuceInitialiser_GUI init;
+    TransientSplitProcessor plugin;
+    const auto set = [&](const juce::ParameterID& id, float value)
+    {
+        auto* p = plugin.getAPVTS().getParameter(id.getParamID());
+        p->setValueNotifyingHost(p->convertTo0to1(value));
+    };
+    // A steady tone, and clicks on the sidechain every 0.25 s
+    const auto attackEnergy = [&](juce::AudioChannelSet main, juce::AudioChannelSet side)
+    {
+        auto layout = plugin.getBusesLayout();
+        layout.inputBuses.getReference(0) = main;
+        layout.inputBuses.getReference(1) = side;
+        const bool accepted = plugin.setBusesLayout(layout);
+        assert(accepted);
+        plugin.setRateAndBufferSizeDetails(48000.0, 500);
+        plugin.prepareToPlay(48000.0, 500);
+        const int mainIns = main.size(), channels = juce::jmax(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels());
+        juce::AudioBuffer<float> buffer(channels, 500);
+        juce::MidiBuffer midi;
+        double near = 0.0, far = 0.0;
+        for (int pos = 0; pos < 96000; pos += 500)
+        {
+            buffer.clear();
+            for (int i = 0; i < 500; ++i)
+            {
+                const int t = (pos + i) % 12000;
+                for (int ch = 0; ch < mainIns; ++ch)
+                    buffer.setSample(ch, i, 0.3f * (float) std::sin((pos + i) * 0.05));
+                for (int ch = mainIns; ch < plugin.getTotalNumInputChannels(); ++ch)
+                    buffer.setSample(ch, i, t < 2000 ? 0.8f * std::exp(-t / 300.0f) * (float) std::sin(t * 0.3) : 0.0f);
+            }
+            plugin.processBlock(buffer, midi);
+            for (int i = 0; i < 500; ++i)
+            {
+                const int t = (pos + i) % 12000;
+                const float x = buffer.getSample(1, i);
+                if (pos >= 48000) (t < 1000 ? near : far) += x * x;
+            }
+        }
+        return std::pair<double, double> { near, far };
+    };
+    set(IDs::listen, 1.0f); // Attack
+    set(IDs::transientThreshold, -50.0f);
+    const auto stereo = juce::AudioChannelSet::stereo(), mono = juce::AudioChannelSet::mono(), none = juce::AudioChannelSet::disabled();
+
+    const auto off = attackEnergy(stereo, stereo);
+    set(IDs::splitSidechain, 1.0f);
+    const auto on = attackEnergy(stereo, stereo);
+    assert(on.first > 20.0 * off.first && on.first > 5.0 * on.second); // the clicks cut the tone
+    const auto monoSide = attackEnergy(stereo, mono), monoBoth = attackEnergy(mono, mono);
+    assert(std::abs(monoSide.first / on.first - 1.0) < 1.0e-3);
+    assert(std::abs(monoBoth.first / on.first - 1.0) < 1.0e-3);
+
+    // Nothing connected: as if it were off
+    const auto unconnected = attackEnergy(stereo, none);
+    assert(std::abs(unconnected.first - off.first) <= 1.0e-6 + off.first * 1.0e-3);
+
+    // The dynamic splitter follows it too
+    set(IDs::listen, 10.0f); // Dynamic High
+    set(IDs::dynSplitRelease, 10.0f);
+    set(IDs::dynSplitThreshold, -26.0f);
+    const auto loud = attackEnergy(stereo, stereo);
+    assert(loud.first > 5.0 * loud.second);
+
+    // A project from before these switches existed opens with them off
+    juce::MemoryBlock saved;
+    set(IDs::hqDistortion, 1.0f);
+    auto state = plugin.getAPVTS().copyState();
+    for (const auto& id : { IDs::hqDistortion, IDs::splitSidechain })
+        state.removeChild(state.getChildWithProperty("id", id.getParamID()), nullptr);
+    juce::AudioProcessor::copyXmlToBinary(*state.createXml(), saved);
+    plugin.setStateInformation(saved.getData(), (int) saved.getSize());
+    assert(plugin.getAPVTS().getRawParameterValue("hq_distortion")->load() == 0.0f);
+    assert(plugin.getAPVTS().getRawParameterValue("split_sidechain")->load() == 0.0f);
+    assert(plugin.getAPVTS().getRawParameterValue("listen")->load() == 10.0f);
+    std::cout << "PASSED!" << std::endl;
+}
+
 int main()
 {
     std::cout << "============================================" << std::endl;
@@ -1038,6 +1189,8 @@ int main()
         testOutputModesListenAndCompare();
         testXYMotionLoop();
         testOldProjectsKeepTheirRouting();
+        testHighQualityDistortion();
+        testSidechainSplitting();
 
         std::cout << "============================================" << std::endl;
         std::cout << "  ALL OMNISPLIT TESTS PASSED!               " << std::endl;

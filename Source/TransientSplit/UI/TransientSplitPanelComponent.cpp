@@ -51,6 +51,13 @@ TransientSplitPanelComponent::TransientSplitPanelComponent(juce::AudioProcessorV
     modeLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(modeLabel);
 
+    sidechainButton.getProperties().set("accentColor", juce::Colour(0xffa855f7).toString());
+    sidechainButton.setTooltip("The Transient and the Dynamic splitter follow the plugin's sidechain input instead of the sound itself. "
+                               "Send a track to it in your DAW");
+    addAndMakeVisible(sidechainButton);
+    sidechainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        apvts, IDs::splitSidechain.getParamID(), sidechainButton);
+
     attackAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         apvts, IDs::splitAttack.getParamID(), attackSlider);
     releaseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -117,7 +124,7 @@ void TransientSplitPanelComponent::paint(juce::Graphics& g)
 void TransientSplitPanelComponent::resized()
 {
     auto area = getLocalBounds().reduced(14, 10);
-    area.removeFromTop(38); // Header space
+    sidechainButton.setBounds(area.removeFromTop(38).removeFromRight(104).withHeight(24)); // Header space
 
     // Visualizer takes the top 44%
     visualizer.setBounds(area.removeFromTop(area.getHeight() * 0.44f).reduced(2));

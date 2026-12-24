@@ -10,6 +10,7 @@ namespace
 TransientSplitProcessor::TransientSplitProcessor()
     : AudioProcessor(BusesProperties()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
+                     .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
                      .withOutput("Out 1 (Main)", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Out 2 (Aux 1)", juce::AudioChannelSet::stereo(), false)
                      .withOutput("Out 3 (Aux 2)", juce::AudioChannelSet::stereo(), false)
@@ -56,6 +57,13 @@ bool TransientSplitProcessor::isBusesLayoutSupported(const BusesLayout& layouts)
     {
         const auto& auxOut = layouts.outputBuses[b];
         if (!auxOut.isDisabled() && auxOut != juce::AudioChannelSet::mono() && auxOut != juce::AudioChannelSet::stereo())
+            return false;
+    }
+
+    for (int b = 1; b < layouts.inputBuses.size(); ++b)
+    {
+        const auto& auxIn = layouts.inputBuses[b];
+        if (!auxIn.isDisabled() && auxIn != juce::AudioChannelSet::mono() && auxIn != juce::AudioChannelSet::stereo())
             return false;
     }
 
@@ -247,6 +255,7 @@ void TransientSplitProcessor::updateEngineParameters(int numSamples)
     engine.setOutputMode(static_cast<int>(raw.outputRoutingMode->load()));
     engine.setListen(static_cast<int>(raw.listen->load()));
     engine.setCompare(isOn(raw.loudnessMatch), isOn(raw.difference));
+    engine.setHighQualityDistortion(isOn(raw.hqDistortion));
 
     // 10. Transient Chain Slots (Slots 1..4)
     auto& tChain = engine.getTransientChain();
@@ -340,16 +349,24 @@ void TransientSplitProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     auto aux2BusBuffer = (getBusCount(false) > 2 && getBus(false, 2)->isEnabled()) ? getBusBuffer(buffer, false, 2) : juce::AudioBuffer<float>();
     auto aux3BusBuffer = (getBusCount(false) > 3 && getBus(false, 3)->isEnabled()) ? getBusBuffer(buffer, false, 3) : juce::AudioBuffer<float>();
 
-    // Mono input on a stereo track: the second channel arrives empty
-    if (getMainBusNumInputChannels() == 1 && mainBusBuffer.getNumChannels() > 1)
-        mainBusBuffer.copyFrom(1, 0, mainBusBuffer, 0, 0, mainBusBuffer.getNumSamples());
+    const auto sidechainBus = (getBusCount(true) > 1 && getBus(true, 1)->isEnabled()) ? getBusBuffer(buffer, true, 1) : juce::AudioBuffer<float>();
+    const bool useSidechain = sidechainBus.getNumChannels() > 0 && raw.splitSidechain->load() > 0.5f;
+    const bool monoInput = getMainBusNumInputChannels() == 1 && mainBusBuffer.getNumChannels() > 1;
 
-    // Short steps keep modulation smooth at any host buffer size
-    constexpr int maxStep = 128;
     const int numSamples = buffer.getNumSamples();
-    for (int start = 0; start < numSamples; start += maxStep)
+    for (int start = 0; start < numSamples; start += MaxStep)
     {
-        const int length = juce::jmin(maxStep, numSamples - start);
+        const int length = juce::jmin(MaxStep, numSamples - start);
+
+        // Hosts use the same memory for inputs and outputs, so take the sidechain before writing anything
+        if (useSidechain)
+            for (int ch = 0; ch < 2; ++ch)
+                sidechain.copyFrom(ch, 0, sidechainBus, juce::jmin(ch, sidechainBus.getNumChannels() - 1), start, length);
+
+        // Mono input on a stereo track: the second channel does not hold the input
+        if (monoInput)
+            mainBusBuffer.copyFrom(1, start, mainBusBuffer, 0, start, length);
+
         const auto part = [start, length](juce::AudioBuffer<float>& bus)
         {
             return juce::AudioBuffer<float>(bus.getArrayOfWritePointers(), bus.getNumChannels(), start, length);
@@ -363,7 +380,8 @@ void TransientSplitProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         engine.process(mainPart,
                        aux1Part.getNumChannels() > 0 ? &aux1Part : nullptr,
                        aux2Part.getNumChannels() > 0 ? &aux2Part : nullptr,
-                       aux3Part.getNumChannels() > 0 ? &aux3Part : nullptr);
+                       aux3Part.getNumChannels() > 0 ? &aux3Part : nullptr,
+                       useSidechain ? sidechain.getArrayOfReadPointers() : nullptr);
     }
 }
 
@@ -460,6 +478,7 @@ void TransientSplitProcessor::setStateInformation(const void* data, int sizeInBy
     {
         auto state = juce::ValueTree::fromXml(*xmlState);
         SavedState::upgrade(state);
+        SavedState::fillMissing(state, apvts);
         for (const auto& id : { IDs::xy1_rec, IDs::xy2_rec }) // a project never opens in the middle of a recording
             if (auto record = state.getChildWithProperty("id", id.getParamID()); record.isValid())
                 record.setProperty("value", 0.0f, nullptr);

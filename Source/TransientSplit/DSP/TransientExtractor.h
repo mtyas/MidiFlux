@@ -94,7 +94,8 @@ public:
                  float* transOutL, float* transOutR,
                  float* sustOutL, float* sustOutR,
                  int numSamples,
-                 float* delayedDryOutL = nullptr, float* delayedDryOutR = nullptr)
+                 float* delayedDryOutL = nullptr, float* delayedDryOutR = nullptr,
+                 const float* detectL = nullptr, const float* detectR = nullptr)
     {
         if (numSamples <= 0) return;
 
@@ -130,9 +131,9 @@ public:
 
             lookaheadWritePos = (lookaheadWritePos + 1) % maxLookaheadSamples;
 
-            // Amplitude envelope tracking (instantaneous absolute input)
-            const float absL = std::abs(xL);
-            const float absR = std::abs(xR);
+            // Amplitude envelope tracking of the input, or of the sidechain if there is one
+            const float absL = std::abs(detectL ? detectL[i] : xL);
+            const float absR = std::abs(detectR ? detectR[i] : xR);
 
             // Fast follower update
             if (absL > envFastL)

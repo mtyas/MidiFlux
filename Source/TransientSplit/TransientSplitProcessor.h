@@ -47,6 +47,9 @@ public:
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
 
 private:
+    static constexpr int MaxStep = 128; // short steps keep modulation smooth at any host buffer size
+    juce::AudioBuffer<float> sidechain { 2, MaxStep };
+
     using RawValue = OmniSplitRawParams::Value;
 
     void updateEngineParameters(int numSamples = 0);

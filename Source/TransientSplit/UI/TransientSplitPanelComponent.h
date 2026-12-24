@@ -41,6 +41,9 @@ private:
     juce::Slider lookaheadSlider;
     juce::Label lookaheadLabel;
 
+    juce::ToggleButton sidechainButton { "SIDECHAIN" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sidechainAttachment;
+
     /** Level, position, solo and mute of the Attack or the Body stream */
     struct StreamStrip
     {

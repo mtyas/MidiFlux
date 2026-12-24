@@ -233,6 +233,7 @@ bool PresetManager::loadPresetFromFile(const juce::File& file)
     {
         auto state = juce::ValueTree::fromXml(*paramsElement);
         SavedState::upgrade(state);
+        SavedState::fillMissing(state, apvts);
         apvts.replaceState(state);
         return true;
     }

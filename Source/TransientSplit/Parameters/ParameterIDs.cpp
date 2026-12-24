@@ -521,5 +521,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
             juce::NormalisableRange<float>(-1.0f, 1.0f, 0.0001f), 0.0f));
     }
 
+    // Later additions stay at the end, so that hosts which count parameters find the old ones where they were
+    params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::hqDistortion, "HQ Distortion", false));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(IDs::splitSidechain, "Split From Sidechain", false));
+
     return { params.begin(), params.end() };
 }
