@@ -244,6 +244,8 @@ void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext 
         ctx.scaleType = globalScaleType.load(std::memory_order_relaxed);
     }
 
+    seedBlocksForBar(ctx);
+
     // Check if any block is soloed
     bool hasSolo = false;
     for (const auto& b : blocks)
@@ -430,7 +432,8 @@ void MidiChainProcessor::randomizeRack(bool randomizeModules)
                 "arpeggiator", "chords", "euclidean", "ratchet", "probability",
                 "scale_quantize", "harmonizer", "transpose", "transform",
                 "time_quantize", "humanizer", "delay",
-                "lfo", "mutator", "mapper", "filter"
+                "lfo", "mutator", "mapper", "filter",
+                "voice_leading"
             };
 
             std::vector<const char*> pool = allTypes;
@@ -467,6 +470,34 @@ void MidiChainProcessor::randomizeRack(bool randomizeModules)
         onChainModified();
 }
 
+void MidiChainProcessor::setRandomLocked(bool shouldBeLocked)
+{
+    randomSeed.store(shouldBeLocked ? FastRandom().nextInt(1, 0x7ffffffe) : 0, std::memory_order_relaxed);
+}
+
+void MidiChainProcessor::seedBlocksForBar(const BlockContext& ctx)
+{
+    const int seed = randomSeed.load(std::memory_order_relaxed);
+    if (seed == 0 || !ctx.isPlaying)
+    {
+        lastSeededBar = std::numeric_limits<juce::int64>::min();
+        return;
+    }
+
+    // The bar that this buffer ends in, so that a note right on the first beat always belongs to its own bar
+    const double quartersPerBar = 4.0 * juce::jmax(1, ctx.timeSigNumerator) / juce::jmax(1, ctx.timeSigDenominator);
+    const double bufferLength = juce::jmax(0, ctx.numSamples - 1) * ctx.bpm / (60.0 * juce::jmax(1.0, ctx.sampleRate));
+    const auto bar = static_cast<juce::int64>(std::floor((ctx.ppqPosition + bufferLength) / quartersPerBar + 1.0e-6));
+    if (bar == lastSeededBar && seed == lastSeed)
+        return;
+    lastSeededBar = bar;
+    lastSeed = seed;
+
+    FastRandom mix(static_cast<uint64_t>(seed) * 0x9e3779b97f4a7c15ULL ^ (static_cast<uint64_t>(bar) + 1) * 0xd6e8feb86659fd93ULL);
+    for (auto& block : blocks)
+        block->seedRandom(mix.nextU64());
+}
+
 ScaleProgression::PlaybackState MidiChainProcessor::getLastPlaybackState() const
 {
     std::lock_guard<std::recursive_mutex> lock(chainMutex);
@@ -480,6 +511,7 @@ juce::ValueTree MidiChainProcessor::getState() const
     root.setProperty("rootKey", globalRootKey.load(), nullptr);
     root.setProperty("scaleType", globalScaleType.load(), nullptr);
     root.setProperty("masterBypassed", masterBypassed.load(), nullptr);
+    root.setProperty("randomSeed", randomSeed.load(), nullptr);
 
     root.addChild(scaleProgression.getState(), -1, nullptr);
     root.addChild(midiLearnManager.getState(), -1, nullptr);
@@ -504,6 +536,7 @@ void MidiChainProcessor::setState(const juce::ValueTree& vt)
             setGlobalScaleType(static_cast<int>(vt.getProperty("scaleType")));
         if (vt.hasProperty("masterBypassed"))
             setMasterBypassed(static_cast<bool>(vt.getProperty("masterBypassed")));
+        randomSeed.store(static_cast<int>(vt.getProperty("randomSeed", 0)), std::memory_order_relaxed);
 
         auto seqTree = vt.getChildWithName("ScaleProgression");
         if (seqTree.isValid())

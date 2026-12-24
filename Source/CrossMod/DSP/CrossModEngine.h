@@ -7,6 +7,7 @@
 #include "CrossModVoice.h"
 #include "LFO.h"
 #include "ModMatrix.h"
+#include "StepModulator.h"
 #include "Effects/FxChain.h"
 #include "../Parameters/ParameterIDs.h"
 
@@ -89,6 +90,29 @@ public:
                     releaseNote(note, channel);
     }
 
+    void setFilterModel(FilterModel model)
+    {
+        if (model == currentFilterModel) return;
+        currentFilterModel = model;
+        for (auto& voice : voices)
+            voice.setFilterModel(model);
+    }
+
+    /** Extra detuned voices for every key in the poly modes. The number counts for the notes that follow. */
+    void setUnison(int voicesPerNote, float detuneCents, float width) noexcept
+    {
+        unisonVoices = std::clamp(voicesPerNote, 1, 4);
+        unisonDetune = detuneCents * 0.01f;
+        unisonWidth = width;
+    }
+
+    StepModulator& getStepModulator() noexcept { return stepModulator; }
+    void setStepRoute(ModDestination destination, float amount) noexcept
+    {
+        stepDestination = std::abs(amount) > 0.0001f ? destination : ModDestination::None;
+        stepAmount = amount;
+    }
+
     MpeInput& getMpe() noexcept { return mpe; }
     NoteTuning& getTuning() noexcept { return tuning; }
 
@@ -150,14 +174,16 @@ public:
         else
         {
             // Polyphonic modes (PolyMultiMono, CyclicRing, SympatheticAll, RootDriver, ChaosDiffuse)
-            int voiceIndex = findVoicePlayingNote(midiNote, channel);
-            if (voiceIndex < 0)
+            for (int u = 0; u < unisonVoices; ++u)
             {
-                voiceIndex = findFreeVoiceIndex();
-            }
-
-            if (voiceIndex >= 0)
-            {
+                const float place = unisonVoices > 1 ? 2.0f * (float) u / (float) (unisonVoices - 1) - 1.0f : 0.0f;
+                int voiceIndex = findVoicePlayingNote(midiNote, channel, place);
+                if (voiceIndex < 0)
+                    voiceIndex = findFreeVoiceIndex();
+                if (unisonVoices > 1 && !voices[voiceIndex].isActive())
+                    voices[voiceIndex].setInitialPhase(1.7f * (float) u, 2.9f * (float) u, 0.6f * (float) u);
+                unisonPlace[(size_t) voiceIndex] = place;
+                unisonGain[(size_t) voiceIndex] = 1.0f / std::sqrt((float) unisonVoices);
                 voices[voiceIndex].noteOn(midiNote, velocity, false, currentGlide1Sec, currentGlide2Sec, lastPlayedMidiNote);
                 voices[voiceIndex].setChannel(channel);
                 voiceAge[voiceIndex] = ++voiceAgeCounter;
@@ -446,6 +472,7 @@ public:
             // Evaluate global LFOs
             float lfo1Sample = lfo1.getNextSample(globalLfo1RateOffset);
             float lfo2Sample = lfo2.getNextSample(globalLfo2RateOffset);
+            const float stepSample = stepModulator.next();
 
             float sumL = 0.0f;
             float sumR = 0.0f;
@@ -474,6 +501,17 @@ public:
                     offsets.vcaPan += unisonPanOffset;
                 }
 
+                else
+                {
+                    const float place = unisonPlace[(size_t) idx];
+                    offsets.osc1PitchSemis += place * unisonDetune;
+                    offsets.osc2PitchSemis += place * unisonDetune;
+                    offsets.vcaPan += place * unisonWidth;
+                }
+
+                if (stepDestination != ModDestination::None)
+                    ModMatrix::add(stepDestination, stepSample * stepAmount, offsets);
+
                 // Update LFO rate modulation from matrix if any
                 globalLfo1RateOffset = offsets.lfo1RateMod;
                 globalLfo2RateOffset = offsets.lfo2RateMod;
@@ -497,6 +535,11 @@ public:
                 {
                     vL *= 0.22f;
                     vR *= 0.22f;
+                }
+                else
+                {
+                    vL *= unisonGain[(size_t) idx];
+                    vR *= unisonGain[(size_t) idx];
                 }
 
                 sumL += vL;
@@ -534,6 +577,8 @@ public:
 
         ModDestinationOffsets masterOffsets;
         modMatrix.evaluate(masterSources, masterOffsets);
+        if (stepDestination != ModDestination::None)
+            ModMatrix::add(stepDestination, stepModulator.getCurrent() * stepAmount, masterOffsets);
 
         // Apply matrix offsets to all FX parameters
         float effModRate = std::clamp(modRate + masterOffsets.modFxRate, 0.05f, 15.0f);
@@ -680,11 +725,12 @@ private:
             noteStack.end());
     }
 
-    int findVoicePlayingNote(int midiNote, int channel)
+    int findVoicePlayingNote(int midiNote, int channel, float place)
     {
         for (int i = 0; i < NUM_VOICES; ++i)
         {
-            if (voices[i].isActive() && voices[i].getActiveMidiNote() == midiNote && voices[i].getChannel() == channel)
+            if (voices[i].isActive() && voices[i].getActiveMidiNote() == midiNote && voices[i].getChannel() == channel
+                && unisonPlace[(size_t) i] == place)
                 return i;
         }
         return -1;
@@ -738,6 +784,15 @@ private:
     bool lfo2Retrig = false;
     float globalLfo1RateOffset = 0.0f;
     float globalLfo2RateOffset = 0.0f;
+
+    FilterModel currentFilterModel = FilterModel::Classic;
+    int unisonVoices = 1;
+    float unisonDetune = 0.0f, unisonWidth = 0.0f;
+    std::array<float, NUM_VOICES> unisonPlace {};
+    std::array<float, NUM_VOICES> unisonGain = []() { std::array<float, NUM_VOICES> a {}; a.fill(1.0f); return a; }();
+    StepModulator stepModulator;
+    ModDestination stepDestination = ModDestination::None;
+    float stepAmount = 0.0f;
 
     ModMatrix modMatrix;
     FxChain fxChain;

@@ -176,9 +176,15 @@ public:
         {
             const auto& slot = slots[activeSlotIndices[idx]];
             float rawSrc = slot.shape(sources.get(slot.source));
-            float modulation = rawSrc * slot.amount;
+            add(slot.destination, rawSrc * slot.amount, offsets);
+        }
+    }
 
-            switch (slot.destination)
+    /** Applies one modulation, -1..1, to a destination */
+    static inline void add(ModDestination destination, float modulation, ModDestinationOffsets& offsets) noexcept
+    {
+        {
+            switch (destination)
             {
                 case ModDestination::Osc1Pitch:
                     // Up to +/- 24 semitones of pitch modulation

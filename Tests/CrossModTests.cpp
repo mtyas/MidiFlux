@@ -1582,6 +1582,236 @@ void testDrawnWavesInPlugin()
     TEST_ASSERT(third.getEngine().getTuning().getName() == "24", "The tuning is saved with the project");
 }
 
+void testFilterModels()
+{
+    std::cout << "\n--- Testing Filter Models ---" << std::endl;
+    // Level of a sine after the filter, in dB against what went in
+    const auto gain = [](FilterModel model, FilterType type, float cutoff, float resonance, double hz)
+    {
+        VintageFilter filter;
+        filter.setSampleRate(48000.0);
+        filter.setModel(model);
+        double in = 0.0, out = 0.0;
+        for (int i = 0; i < 24000; ++i)
+        {
+            const float x = 0.05f * (float) std::sin(6.283185307179586 * hz * i / 48000.0);
+            filter.setParameters(cutoff, resonance, type, 0.0f);
+            const float y = filter.processSample(x);
+            if (i >= 12000) { in += x * x; out += y * y; }
+        }
+        return 10.0 * std::log10(out / in + 1.0e-12);
+    };
+    const auto ladder = [&](FilterType type, double hz) { return gain(FilterModel::Ladder, type, 1000.0f, 0.0f, hz); };
+    std::cout << "Ladder LP24 100/4000/8000 Hz: " << ladder(FilterType::Lowpass24, 100.0) << " " << ladder(FilterType::Lowpass24, 4000.0) << " " << ladder(FilterType::Lowpass24, 8000.0) << std::endl;
+    TEST_ASSERT(std::abs(ladder(FilterType::Lowpass24, 100.0)) < 1.0, "The ladder passes lows");
+    TEST_ASSERT(ladder(FilterType::Lowpass24, 4000.0) < -40.0, "Four poles two octaves up");
+    TEST_ASSERT(ladder(FilterType::Lowpass12, 4000.0) > -30.0 && ladder(FilterType::Lowpass12, 4000.0) < -18.0, "Two poles two octaves up");
+    TEST_ASSERT(ladder(FilterType::Highpass12, 100.0) < -30.0 && std::abs(ladder(FilterType::Highpass12, 10000.0)) < 1.5, "The ladder's high-pass");
+    TEST_ASSERT(ladder(FilterType::Bandpass12, 1000.0) > ladder(FilterType::Bandpass12, 100.0) + 10.0
+                    && ladder(FilterType::Bandpass12, 1000.0) > ladder(FilterType::Bandpass12, 10000.0) + 10.0, "The ladder's band-pass");
+    TEST_ASSERT(gain(FilterModel::Ladder, FilterType::Lowpass24, 1000.0f, 0.9f, 1000.0) > gain(FilterModel::Ladder, FilterType::Lowpass24, 1000.0f, 0.0f, 1000.0) + 15.0, "Resonance peaks at the cutoff");
+
+    TEST_ASSERT(gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, 1000.0) < -28.0
+                    && std::abs(gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, 100.0)) < 1.0
+                    && std::abs(gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, 10000.0)) < 1.5, "The notch removes only its frequency");
+
+    std::cout << "Notch 100/1000/10000 Hz: ";
+    for (const double hz : { 100.0, 1000.0, 10000.0 }) std::cout << gain(FilterModel::Notch, FilterType::Lowpass24, 1000.0f, 0.3f, hz) << " ";
+    std::cout << std::endl;
+    const auto comb = [&](FilterType type, double hz) { return gain(FilterModel::Comb, type, 480.0f, 0.8f, hz); };
+    TEST_ASSERT(comb(FilterType::Bandpass12, 480.0) > comb(FilterType::Bandpass12, 720.0) + 12.0
+                    && comb(FilterType::Bandpass12, 960.0) > comb(FilterType::Bandpass12, 720.0) + 12.0, "The comb rings at its pitch and overtones");
+    TEST_ASSERT(comb(FilterType::Highpass12, 240.0) > comb(FilterType::Highpass12, 480.0) + 12.0, "Inverted, it rings an octave lower on odd harmonics");
+
+    const auto vowel = [&](float cutoff, double hz) { return gain(FilterModel::Vowel, FilterType::Lowpass24, cutoff, 0.5f, hz); };
+    TEST_ASSERT(vowel(100.0f, 325.0) > vowel(100.0f, 1600.0) + 10.0, "U is dark");
+    TEST_ASSERT(vowel(8000.0f, 2100.0) > vowel(100.0f, 2100.0) + 8.0, "I has its bright second formant");
+
+    // Every model stays tame while everything moves at audio rate
+    ModRandom random;
+    for (int model = 0; model < 5; ++model)
+        for (const double rate : { 44100.0, 192000.0 })
+        {
+            VintageFilter filter;
+            filter.setSampleRate(rate);
+            filter.setModel(static_cast<FilterModel>(model));
+            float loudest = 0.0f;
+            bool finite = true;
+            for (int i = 0; i < 100000; ++i)
+            {
+                filter.setParameters(1000.0f * std::exp2(5.0f * random.nextBipolar()), 0.5f + 0.5f * random.nextBipolar(),
+                                     static_cast<FilterType>((i / 5000) % 4), 1.0f);
+                const float y = filter.processSample(random.nextBipolar() * 2.0f);
+                finite = finite && std::isfinite(y);
+                loudest = std::max(loudest, std::abs(y));
+            }
+            TEST_ASSERT(finite && loudest < 12.0f, "Model " << model << " is stable at " << rate << " Hz (peak " << loudest << ")");
+        }
+}
+
+void testUnisonAndSteps()
+{
+    std::cout << "\n--- Testing Unison and Step Modulator ---" << std::endl;
+    using M = juce::MidiMessage;
+    CrossModProcessor p;
+    makePlainSine(p);
+    setAndGet(p, CrossModIDs::voiceMode, (float) VoiceMode::PolyMultiMono);
+    const auto voices = [&]() { int n = 0; for (auto m = p.getEngine().getActiveVoiceMask(); m != 0; m &= m - 1) ++n; return n; };
+
+    const auto single = renderNotes(p, { M::noteOn(1, 69, 1.0f) }, 100, 20);
+    TEST_ASSERT(voices() == 1, "One voice per note to begin with");
+    renderNotes(p, { M::noteOff(1, 69) }, 400);
+    setAndGet(p, CrossModIDs::unisonVoices, 3.0f);
+    setAndGet(p, CrossModIDs::unisonDetune, 100.0f);
+    setAndGet(p, CrossModIDs::unisonWidth, 0.0f);
+    const auto three = renderNotes(p, { M::noteOn(1, 69, 1.0f) }, 100, 20);
+    TEST_ASSERT(voices() == 3, "Three voices for one note");
+    const double centre = amountAt(three, 440.0), low = amountAt(three, 415.305), high = amountAt(three, 466.164);
+    TEST_ASSERT(std::abs(low / centre - 1.0) < 0.1 && std::abs(high / centre - 1.0) < 0.1, "A voice a semitone below, one above, one in the middle");
+    TEST_ASSERT(std::abs(centre / amountAt(single, 440.0) - 0.577) < 0.03, "The loudness is evened out");
+    renderNotes(p, { M::noteOff(1, 69) }, 400);
+    TEST_ASSERT(voices() == 0, "All of them end with the key");
+    renderNotes(p, { M::noteOn(1, 60, 1.0f), M::noteOn(1, 64, 1.0f), M::noteOn(1, 67, 1.0f), M::noteOn(1, 71, 1.0f), M::noteOn(1, 74, 1.0f), M::noteOn(1, 77, 1.0f) }, 10);
+    TEST_ASSERT(voices() == 16, "Voices are shared when there are more than 16");
+    renderNotes(p, { M::allNotesOff(1) }, 400);
+    TEST_ASSERT(voices() == 0, "and none hangs");
+    setAndGet(p, CrossModIDs::unisonVoices, 1.0f);
+
+    // Two steps, one octave apart, a quarter note each at 120 BPM
+    setAndGet(p, CrossModIDs::seqDest, (float) ModDestination::Osc1Pitch);
+    setAndGet(p, CrossModIDs::seqAmount, 0.5f);
+    setAndGet(p, CrossModIDs::seqRate, 8.0f);
+    setAndGet(p, CrossModIDs::seqLength, 2.0f);
+    setAndGet(p, CrossModIDs::seqStep(1), 1.0f);
+    const auto steps = renderNotes(p, { M::noteOn(1, 57, 1.0f) }, 375); // 96000 samples: four steps
+    const auto part = [&](int step) { return std::vector<float>(steps.begin() + step * 24000 + 2000, steps.begin() + (step + 1) * 24000 - 1000); };
+    TEST_ASSERT(amountAt(part(0), 220.0) > 20.0 * amountAt(part(0), 440.0) && amountAt(part(1), 440.0) > 20.0 * amountAt(part(1), 220.0)
+                    && amountAt(part(2), 220.0) > 20.0 * amountAt(part(2), 440.0), "The steps move the pitch in time, and start with the note");
+    renderNotes(p, { M::noteOff(1, 57) }, 400);
+
+    // Projects and presets from before these features open with their defaults, whatever is set now
+    setAndGet(p, CrossModIDs::arpOn, 1.0f);
+    setAndGet(p, CrossModIDs::filterModel, 3.0f);
+    auto old = p.getAPVTS().copyState();
+    for (int i = old.getNumChildren(); --i >= 0;)
+    {
+        const auto id = old.getChild(i)["id"].toString();
+        if (id.startsWith("arp") || id.startsWith("seq") || id.startsWith("unison") || id == "filterModel")
+            old.removeChild(i, nullptr);
+    }
+    juce::MemoryBlock data;
+    juce::AudioProcessor::copyXmlToBinary(*old.createXml(), data);
+    p.setStateInformation(data.getData(), (int) data.getSize());
+    const auto value = [&](const juce::ParameterID& id) { return p.getAPVTS().getRawParameterValue(id.getParamID())->load(); };
+    TEST_ASSERT(value(CrossModIDs::arpOn) == 0.0f && value(CrossModIDs::filterModel) == 0.0f && value(CrossModIDs::seqDest) == 0.0f, "Old projects open with the new features off");
+}
+
+struct TestPlayHead : juce::AudioPlayHead
+{
+    double beats = 0.0;
+    bool playing = false;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setBpm(120.0);
+        info.setIsPlaying(playing);
+        info.setPpqPosition(beats);
+        return info;
+    }
+};
+
+void testArpeggiator()
+{
+    std::cout << "\n--- Testing Arpeggiator ---" << std::endl;
+    // The pattern alone
+    const auto pattern = [](Arpeggiator::Mode mode, int octaves, int steps, std::initializer_list<int> keys)
+    {
+        Arpeggiator arp;
+        arp.configure(mode, octaves, 0.5f);
+        arp.setClock(1000.0, false, 0.0);
+        for (int k : keys) arp.noteOn(k, 1.0f, 0);
+        juce::String text;
+        bool ended = true;
+        for (int i = 0; i < steps; ++i)
+        {
+            for (const auto& n : arp.takeStarting()) text << n.number << " ";
+            arp.advance(arp.samplesUntilEvent());
+            ended = ended && arp.takeEnding().count > 0;
+            arp.advance(arp.samplesUntilEvent());
+        }
+        return ended ? text.trim() : juce::String("hanging note");
+    };
+    TEST_ASSERT(pattern(Arpeggiator::Up, 1, 4, { 67, 60, 64 }) == "60 64 67 60", "Up");
+    TEST_ASSERT(pattern(Arpeggiator::Down, 1, 4, { 67, 60, 64 }) == "67 64 60 67", "Down");
+    TEST_ASSERT(pattern(Arpeggiator::UpDown, 1, 6, { 67, 60, 64 }) == "60 64 67 64 60 64", "Up and down, ends not doubled");
+    TEST_ASSERT(pattern(Arpeggiator::AsPlayed, 1, 4, { 67, 60, 64 }) == "67 60 64 67", "As played");
+    TEST_ASSERT(pattern(Arpeggiator::Up, 2, 5, { 60, 64 }) == "60 64 72 76 60", "Two octaves");
+    TEST_ASSERT(pattern(Arpeggiator::Chord, 2, 3, { 60, 64 }) == "60 64 72 76 60 64", "Chord");
+    TEST_ASSERT(pattern(Arpeggiator::UpDown, 1, 3, { 60 }) == "60 60 60", "One key");
+
+    // In the plugin, with the host playing: steps on the grid whatever the buffer size
+    using M = juce::MidiMessage;
+    for (const int block : { 64, 333, 1024 })
+    {
+        CrossModProcessor p;
+        makePlainSine(p);
+        setAndGet(p, CrossModIDs::arpOn, 1.0f);
+        setAndGet(p, CrossModIDs::arpRate, 5.0f); // eighths: 12000 samples
+        setAndGet(p, CrossModIDs::arpGate, 0.3f);
+        setAndGet(p, CrossModIDs::ampAttack, 0.001f);
+        setAndGet(p, CrossModIDs::ampRelease, 0.005f);
+        TestPlayHead head;
+        head.playing = true;
+        p.setPlayHead(&head);
+        std::vector<float> all;
+        for (int at = 0; at < 100000; at += block)
+        {
+            juce::AudioBuffer<float> buffer(2, block);
+            juce::MidiBuffer midi;
+            if (at <= 5000 && at + block > 5000)
+            {
+                midi.addEvent(M::noteOn(1, 69, 1.0f), 5000 - at);
+                midi.addEvent(M::noteOn(1, 81, 1.0f), 5000 - at);
+            }
+            if (at <= 70000 && at + block > 70000)
+            {
+                midi.addEvent(M::noteOff(1, 69), 70000 - at);
+                midi.addEvent(M::noteOff(1, 81), 70000 - at);
+            }
+            head.beats = at / 24000.0;
+            p.processBlock(buffer, midi);
+            all.insert(all.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + block);
+        }
+        std::vector<int> starts;
+        int quiet = 1000;
+        for (int i = 0; i < (int) all.size(); ++i)
+        {
+            if (std::abs(all[(size_t) i]) > 0.002f) { if (quiet > 900) starts.push_back(i); quiet = 0; }
+            else ++quiet;
+        }
+        bool onGrid = starts.size() == 6;
+        const int expected[6] = { 5000, 12000, 24000, 36000, 48000, 60000 };
+        for (size_t i = 0; onGrid && i < starts.size(); ++i)
+            onGrid = std::abs(starts[i] - expected[i]) < 200;
+        TEST_ASSERT(onGrid, "Block size " << block << ": " << starts.size() << " notes, each on its step");
+        const std::vector<float> first(all.begin() + 12500, all.begin() + 17500), second(all.begin() + 24500, all.begin() + 29500);
+        TEST_ASSERT((amountAt(first, 880.0) > 5.0 * amountAt(first, 440.0)) != (amountAt(second, 880.0) > 5.0 * amountAt(second, 440.0)), "The notes take turns");
+        TEST_ASSERT(std::abs(all.back()) < 1.0e-4f, "It stops when the keys are released");
+    }
+
+    // Hold, and switching off while it plays
+    CrossModProcessor p;
+    makePlainSine(p);
+    setAndGet(p, CrossModIDs::arpOn, 1.0f);
+    setAndGet(p, CrossModIDs::arpHold, 1.0f);
+    renderNotes(p, { M::noteOn(1, 60, 1.0f) }, 20);
+    const auto held = renderNotes(p, { M::noteOff(1, 60) }, 400, 300);
+    TEST_ASSERT(amountAt(held, 261.63) > 0.005, "Hold keeps it playing");
+    setAndGet(p, CrossModIDs::arpOn, 0.0f);
+    renderNotes(p, {}, 600);
+    TEST_ASSERT(p.getEngine().getActiveVoiceMask() == 0, "Switching it off leaves no note hanging");
+}
+
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI juceLibrary;
@@ -1604,6 +1834,9 @@ int main()
     testDualAndPolyGlide();
     testDrawnWaves();
     testDrawnWavesInPlugin();
+    testFilterModels();
+    testUnisonAndSteps();
+    testArpeggiator();
     testStereoSeparationAndWidth();
     testCrossModModesAndKeyTrack();
     testOscWaveformsAndSubOsc();

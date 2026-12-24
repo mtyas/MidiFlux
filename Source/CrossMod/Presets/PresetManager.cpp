@@ -1,4 +1,5 @@
 #include "PresetManager.h"
+#include "../Parameters/ParameterIDs.h"
 #include "FactoryPresets.h"
 #include <algorithm>
 
@@ -147,7 +148,9 @@ bool PresetManager::loadPresetFromFile(const juce::File& file, bool copyToPreset
     std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
     {
-        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+        auto state = juce::ValueTree::fromXml(*xml);
+        ParameterFactory::fillMissing(state, apvts.processor);
+        apvts.replaceState(state);
         currentPresetName = file.getFileNameWithoutExtension();
 
         if (copyToPresetsFolder)

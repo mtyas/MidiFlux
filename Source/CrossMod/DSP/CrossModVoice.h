@@ -16,6 +16,12 @@ class CrossModVoice
 public:
     CrossModVoice() = default;
 
+    void setFilterModel(FilterModel model)
+    {
+        filterL.setModel(model);
+        filterR.setModel(model);
+    }
+
     void setSampleRate(double newSampleRate)
     {
         sampleRate = std::max(1.0, newSampleRate);

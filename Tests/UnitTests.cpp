@@ -4,6 +4,7 @@
 #include <functional>
 #include <set>
 #include <juce_core/juce_core.h>
+#include "../Source/Common/ChordDetector.h"
 #include "../Source/Common/ScaleTheory.h"
 #include "../Source/Common/MidiBlockFactory.h"
 #include "../Source/Blocks/ChordBlock.h"
@@ -170,7 +171,7 @@ void testBlockCatalog()
     std::cout << "[TEST] Running BlockCatalog tests..." << std::endl;
 
     const auto& catalog = MidiBlockFactory::getCatalog();
-    assert(catalog.size() == 16);
+    assert(catalog.size() == 19);
 
     for (const auto& item : catalog)
     {
@@ -180,7 +181,7 @@ void testBlockCatalog()
         assert(block->getNumParameters() > 0);
     }
 
-    std::cout << "  -> BlockCatalog (all 16 modules) passed!" << std::endl;
+    std::cout << "  -> BlockCatalog (all 19 modules) passed!" << std::endl;
 }
 
 void testScaleAndTimingSeparation()
@@ -1465,6 +1466,243 @@ void testHostAutomation()
     std::cout << "  -> Host automation tests PASS!" << std::endl;
 }
 
+/** Runs notes through one block; each step is a list of messages at the start of a 512-sample buffer */
+static std::vector<juce::MidiMessage> runSteps(MidiChainProcessor& chain, std::initializer_list<std::vector<juce::MidiMessage>> steps, int buffersPerStep = 20)
+{
+    std::vector<juce::MidiMessage> result;
+    BlockContext ctx;
+    ctx.numSamples = 512;
+    for (const auto& step : steps)
+        for (int i = 0; i < buffersPerStep; ++i)
+        {
+            juce::MidiBuffer midi;
+            if (i == 0)
+                for (const auto& m : step)
+                    midi.addEvent(m, 0);
+            chain.processMidi(midi, ctx);
+            for (const auto meta : midi)
+                result.push_back(meta.getMessage());
+        }
+    return result;
+}
+
+static juce::MidiMessage noteOn(int note, int channel = 1, int velocity = 100) { return juce::MidiMessage::noteOn(channel, note, (juce::uint8) velocity); }
+static juce::MidiMessage noteOff(int note, int channel = 1) { return juce::MidiMessage::noteOff(channel, note); }
+
+static std::vector<int> notesOf(const std::vector<juce::MidiMessage>& messages)
+{
+    std::vector<int> notes;
+    for (const auto& m : messages)
+        if (m.isNoteOn())
+            notes.push_back(m.getNoteNumber());
+    return notes;
+}
+
+static void setParam(MidiBlock& block, const juce::String& id, float value)
+{
+    for (int i = 0; i < block.getNumParameters(); ++i)
+        if (block.getParameterDef(i).id == id)
+            return block.setParameterValue(i, value);
+    assert(false);
+}
+
+void testChordFollower()
+{
+    std::cout << "[TEST] Chord Follower..." << std::endl;
+    const auto name = [](std::initializer_list<int> notes)
+    {
+        uint16_t mask = 0;
+        for (const int n : notes) mask = static_cast<uint16_t>(mask | (1 << (n % 12)));
+        return DetectedChord::find(mask, *notes.begin() % 12).getName();
+    };
+    assert(name({ 48, 52, 55 }) == "C");
+    assert(name({ 52, 55, 60 }) == "C");        // an inversion keeps its name
+    assert(name({ 45, 48, 52 }) == "Am");
+    assert(name({ 45, 48, 52, 55 }) == "Am7");  // the same notes as C6...
+    assert(name({ 48, 52, 55, 57 }) == "C6");   // ...named after the bass
+    assert(name({ 47, 50, 53, 57 }) == "Bm7b5");
+    assert(name({ 50, 54, 57, 60, 64 }) == "D9");
+    assert(name({ 48, 52, 55, 61 }) == "C");    // an extra note does not hide the chord
+    assert(name({ 48 }).isEmpty());
+
+    MidiChainProcessor chain;
+    chain.prepare(44100.0, 512);
+    chain.addBlock("chord_follow");
+    auto& block = *chain.getBlock(0);
+
+    // Without a chord the melody passes; over F major every note lands on F, A or C
+    assert(notesOf(runSteps(chain, { { noteOn(74) }, { noteOff(74) } })) == std::vector<int>({ 74 }));
+    auto out = runSteps(chain, { { noteOn(41), noteOn(45), noteOn(48) }, { noteOn(74), noteOn(79), noteOn(64) }, { noteOff(74), noteOff(79), noteOff(64) } });
+    assert(notesOf(out) == std::vector<int>({ 41, 45, 48, 72, 77, 65 }));
+    assert(block.getStatusDescription() == "F");
+    assert(out.back().isNoteOff() && out.back().getNoteNumber() == 65);
+
+    // Keep Last: the chord still counts after its keys are released
+    assert(notesOf(runSteps(chain, { { noteOff(41), noteOff(45), noteOff(48) }, { noteOn(74) }, { noteOff(74) } })) == std::vector<int>({ 72 }));
+    setParam(block, "keepLast", 0.0f);
+    assert(notesOf(runSteps(chain, { { noteOn(41) }, { noteOff(41) }, { noteOn(74) }, { noteOff(74) } })) == std::vector<int>({ 41, 74 }));
+
+    // Chord Scale: C major holds an F major chord, so its white keys stay and black ones move. D7 is outside: D mixolydian
+    setParam(block, "snapTo", 1.0f);
+    setParam(block, "playChord", 0.0f);
+    assert(notesOf(runSteps(chain, { { noteOn(41), noteOn(45), noteOn(48) }, { noteOn(74), noteOn(66) }, { noteOff(74), noteOff(66), noteOff(41), noteOff(45), noteOff(48) } })) == std::vector<int>({ 74, 65 }));
+    assert(notesOf(runSteps(chain, { { noteOn(38), noteOn(42), noteOn(45), noteOn(48) }, { noteOn(65) }, { noteOff(65), noteOff(38), noteOff(42), noteOff(45), noteOff(48) } })) == std::vector<int>({ 64 }));
+
+    // Chords on their own channel, anywhere on the keyboard
+    setParam(block, "chordSource", 1.0f);
+    setParam(block, "chordChannel", 5.0f);
+    setParam(block, "snapTo", 0.0f);
+    assert(notesOf(runSteps(chain, { { noteOn(84, 5), noteOn(88, 5), noteOn(91, 5) }, { noteOn(50) }, { noteOff(50), noteOff(84, 5), noteOff(88, 5), noteOff(91, 5) } })) == std::vector<int>({ 48 }));
+
+    // A melody note on a chord key: letting go of it leaves the chord sounding
+    setParam(block, "chordSource", 0.0f);
+    setParam(block, "playChord", 1.0f);
+    out = runSteps(chain, { { noteOn(59), noteOn(55) }, { noteOn(60) }, { noteOff(60) } });
+    assert(notesOf(out) == std::vector<int>({ 59, 55, 59 }));
+    assert(out.back().isNoteOn());
+    out = runSteps(chain, { { noteOff(59), noteOff(55) } });
+    assert(out.size() == 2);
+    std::cout << "  -> Chord Follower passed!" << std::endl;
+}
+
+void testVoiceLeading()
+{
+    std::cout << "[TEST] Voice Leading..." << std::endl;
+    MidiChainProcessor chain;
+    chain.prepare(44100.0, 512);
+    chain.addBlock("voice_leading");
+    const auto chord = [&](std::initializer_list<int> notes)
+    {
+        std::vector<juce::MidiMessage> on, off;
+        for (const int n : notes) { on.push_back(noteOn(n)); off.push_back(noteOff(n)); }
+        auto out = runSteps(chain, { on, off });
+        auto played = notesOf(out);
+        std::sort(played.begin(), played.end());
+        assert(out.size() == notes.size() * 2);
+        return played;
+    };
+    // C, F, G, C in root position become the inversions next to each other
+    assert(chord({ 60, 64, 67 }) == std::vector<int>({ 60, 64, 67 }));
+    assert(chord({ 65, 69, 72 }) == std::vector<int>({ 60, 65, 69 }));
+    assert(chord({ 67, 71, 74 }) == std::vector<int>({ 59, 62, 67 }));
+    assert(chord({ 72, 76, 79 }) == std::vector<int>({ 60, 64, 67 }));
+
+    // After a pause it starts over with the keys as played
+    runSteps(chain, { {} }, 5 * 44100 / 512);
+    assert(chord({ 72, 76, 79 }) == std::vector<int>({ 72, 76, 79 }));
+
+    // The bass can stay where it is played, and nothing leaves the range
+    setParam(*chain.getBlock(0), "bassBelow", 48.0f);
+    assert(chord({ 29, 65, 69, 72 }).front() == 29);
+    for (const int root : { 48, 60, 72, 84, 96 })
+        for (const int n : chord({ root, root + 4, root + 7 }))
+            assert(n >= 48 && n <= 84);
+
+    // Legato: a note shared by both chords is still sounding after the first chord is released
+    auto out = runSteps(chain, { { noteOn(60), noteOn(64), noteOn(67) }, { noteOn(72), noteOn(65), noteOn(69) }, { noteOff(60), noteOff(64), noteOff(67) } });
+    std::set<int> sounding;
+    for (const auto& m : out)
+        if (m.isNoteOn()) sounding.insert(m.getNoteNumber()); else sounding.erase(m.getNoteNumber());
+    assert(sounding.size() == 3);
+    std::cout << "  -> Voice Leading passed!" << std::endl;
+}
+
+void testChannelSpread()
+{
+    std::cout << "[TEST] Channel Spread..." << std::endl;
+    MidiChainProcessor chain;
+    chain.prepare(44100.0, 512);
+    chain.addBlock("channel_spread");
+    auto& block = *chain.getBlock(0);
+    const auto channels = [](const std::vector<juce::MidiMessage>& messages)
+    {
+        std::vector<int> result;
+        for (const auto& m : messages) result.push_back(m.getChannel());
+        return result;
+    };
+    // Take turns, skipping channels that are still playing; note-offs follow their notes
+    assert(channels(runSteps(chain, { { noteOn(60), noteOn(62) }, { noteOff(62) }, { noteOn(64), noteOn(65) }, { noteOn(67) }, { noteOff(60), noteOff(64), noteOff(65), noteOff(67) } }))
+           == std::vector<int>({ 1, 2, 2, 3, 4, 2, 1, 3, 4, 2 }));
+    assert(channels(runSteps(chain, { { juce::MidiMessage::controllerEvent(1, 64, 127), juce::MidiMessage::pitchWheel(1, 9000) } })) == std::vector<int>({ 1, 2, 3, 4, 1, 2, 3, 4 }));
+
+    setParam(block, "spreadMode", 1.0f);
+    setParam(block, "firstChannel", 10.0f);
+    assert(channels(runSteps(chain, { { noteOn(24), noteOn(96) }, { noteOff(24), noteOff(96) } })) == std::vector<int>({ 10, 13, 10, 13 }));
+    setParam(block, "spreadMode", 3.0f);
+    assert(channels(runSteps(chain, { { noteOn(60, 1, 1), noteOn(61, 1, 127) }, { noteOff(60), noteOff(61) } })) == std::vector<int>({ 10, 13, 10, 13 }));
+
+    // Never past channel 16
+    setParam(block, "spreadMode", 0.0f);
+    setParam(block, "firstChannel", 15.0f);
+    for (const int c : channels(runSteps(chain, { { noteOn(60), noteOn(61), noteOn(62) }, { noteOff(60), noteOff(61), noteOff(62) } })))
+        assert(c == 15 || c == 16);
+    std::cout << "  -> Channel Spread passed!" << std::endl;
+}
+
+void testRandomLock()
+{
+    std::cout << "[TEST] Locked random choices..." << std::endl;
+    MidiChainProcessor chain;
+    chain.prepare(44100.0, 512);
+    for (const char* type : { "probability", "mutator", "humanizer", "chords", "ratchet" })
+        chain.addBlock(type);
+
+    // Sixteenth notes from a given bar on. The buffer size may differ between two playbacks
+    const auto play = [&](int firstBar, int numBars, int bufferSize)
+    {
+        chain.reset();
+        BlockContext ctx;
+        ctx.numSamples = bufferSize;
+        BlockContext stopped = ctx;
+        juce::MidiBuffer none;
+        chain.processMidi(none, stopped);
+        ctx.isPlaying = true;
+        std::vector<std::string> result;
+        const int samplesPerNote = 11025 / 2, total = numBars * 88200;
+        for (int pos = 0; pos < total; pos += bufferSize)
+        {
+            ctx.ppqPosition = firstBar * 4.0 + pos / 22050.0;
+            juce::MidiBuffer midi;
+            for (int i = 0; i < bufferSize; ++i)
+            {
+                const int inBar = (pos + i) % 88200, step = inBar / samplesPerNote, note = 60 + step % 7;
+                if (step < 16 && inBar % samplesPerNote == 0)    midi.addEvent(noteOn(note), i);
+                if (step < 16 && inBar % samplesPerNote == 4000) midi.addEvent(noteOff(note), i);
+            }
+            chain.processMidi(midi, ctx);
+            for (const auto meta : midi)
+                if (meta.getMessage().isNoteOn())
+                    result.push_back(std::to_string(meta.getMessage().getNoteNumber()) + "/" + std::to_string(meta.getMessage().getVelocity()));
+        }
+        return result;
+    };
+    const auto first = play(0, 4, 512);
+    std::cout << "  - " << first.size() << " notes in 4 bars" << std::endl;
+    assert(first.size() > 20);
+    assert(play(0, 4, 512) != first);
+
+    chain.setRandomLocked(true);
+    const auto locked = play(0, 4, 512);
+    assert(play(0, 4, 512) == locked);
+
+    // It is part of the project
+    const auto state = chain.getState();
+    chain.setRandomLocked(false);
+    assert(play(0, 4, 512) != locked);
+    chain.setRandomLocked(true);
+    assert(play(0, 4, 512) != locked);
+    chain.setState(state);
+    assert(play(0, 4, 512) == locked);
+
+    // Bar 3 is the same wherever playback starts, with a block that keeps nothing from bar to bar
+    chain.clearAllBlocks();
+    chain.addBlock("mutator");
+    const auto whole = play(0, 4, 441), end = play(2, 2, 441);
+    assert(end.size() < whole.size());
+    assert(std::equal(end.rbegin(), end.rend(), whole.rbegin()));
+    std::cout << "  -> Locked random choices passed!" << std::endl;
+}
+
 int main()
 {
     std::cout << "========================================" << std::endl;
@@ -1502,8 +1740,12 @@ int main()
     testNoStuckNotesWhenRackChanges();
     testEveryBlockUnderStress();
     testHostAutomation();
+    testChordFollower();
+    testVoiceLeading();
+    testChannelSpread();
+    testRandomLock();
 
-    std::cout << "\n>>> ALL 19 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
+    std::cout << "\n>>> ALL 23 TEST SUITES PASSED SUCCESSFULLY! <<<" << std::endl;
     userDataFolder().deleteRecursively();
     return 0;
 }

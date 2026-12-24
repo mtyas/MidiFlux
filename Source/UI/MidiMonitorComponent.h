@@ -3,11 +3,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../Engine/MidiChainProcessor.h"
 #include <array>
+#include <functional>
+#include <vector>
 
 namespace MidiFlux
 {
 
-class MidiMonitorComponent : public juce::Component, public juce::Timer
+class MidiMonitorComponent : public juce::Component, public juce::SettableTooltipClient, public juce::Timer
 {
 public:
     MidiMonitorComponent(MidiChainProcessor& chain);
@@ -16,6 +18,12 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void timerCallback() override;
+    void mouseUp(const juce::MouseEvent& e) override;
+
+    /** A click switches between the strip and a piano roll of the last seconds */
+    bool isRollShown() const noexcept { return rollShown; }
+    void setRollShown(bool shouldBeShown);
+    std::function<void()> onToggleRoll;
 
 private:
     MidiChainProcessor& chainProcessor;
@@ -24,8 +32,19 @@ private:
     std::array<float, 128> inputGlow;
     std::array<float, 128> outputGlow;
 
-    int inNoteCount = 0;
-    int outNoteCount = 0;
+    struct RollNote
+    {
+        int number = 60;
+        bool isOutput = false;
+        double start = 0.0, end = -1.0; // seconds; -1 while it sounds
+    };
+
+    void addToRoll(const MidiActivityEvent& ev, double now);
+    void paintRoll(juce::Graphics& g);
+
+    static constexpr double rollSeconds = 8.0;
+    std::vector<RollNote> roll;
+    bool rollShown = false;
 };
 
 } // namespace MidiFlux

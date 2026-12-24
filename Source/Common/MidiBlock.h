@@ -85,6 +85,9 @@ public:
         }
     }
 
+    /** Restarts the block's random choices, so that the same notes give the same result again */
+    virtual void seedRandom(uint64_t) {}
+
     virtual void processBlock(const juce::MidiBuffer& inputMidi,
                               juce::MidiBuffer& outputMidi,
                               const BlockContext& ctx) = 0;

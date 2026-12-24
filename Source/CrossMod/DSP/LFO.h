@@ -122,6 +122,16 @@ public:
 
     float getLastOutput() const { return lastOutput; }
 
+    /** Length in quarter notes of an entry in ParameterFactory::getSyncRateChoices() */
+    static float getSyncBeats(int index) noexcept
+    {
+        static constexpr float beatDurations[] = {
+            0.125f, 1.0f / 6.0f, 0.25f, 0.375f, 1.0f / 3.0f, 0.5f, 0.75f,
+            2.0f / 3.0f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 8.0f, 16.0f
+        };
+        return beatDurations[std::clamp(index, 0, 14)];
+    }
+
 private:
     void generateNewRandomTarget()
     {
@@ -136,12 +146,7 @@ private:
             // Convert sync rate index into quarter note multiplier
             // Indices: 0: 1/32 (0.125 beats), 1: 1/16T (0.1667 beats), 2: 1/16 (0.25), 3: 1/8T (0.333),
             // 4: 1/8 (0.5), 5: 1/4T (0.667), 6: 1/4 (1.0), 7: 1/2 (2.0), 8: 1 Bar (4.0), 9: 2 Bars (8.0), 10: 4 Bars (16.0)
-            static const float beatDurations[] = {
-                0.125f, 0.166667f, 0.25f, 0.375f, 0.333333f, 0.5f, 0.75f,
-                0.666667f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 8.0f, 16.0f
-            };
-            int clampedIdx = std::clamp(syncIndex, 0, 14);
-            float durationInBeats = beatDurations[clampedIdx];
+            float durationInBeats = getSyncBeats(syncIndex);
             float bps = (float)(currentBpm / 60.0);
             currentEffectiveRate = bps / durationInBeats;
         }

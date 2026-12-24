@@ -112,6 +112,19 @@ HeaderComponent::HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& 
     };
     addAndMakeVisible(randomAllBtn);
 
+    // Repeatable randomness
+    lockBtn.setClickingTogglesState(true);
+    lockBtn.setToggleState(chainProcessor.isRandomLocked(), juce::dontSendNotification);
+    lockBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    lockBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff0e7490));
+    lockBtn.setTooltip("Lock the random choices: each bar of the song sounds the same every time you play it.\nTurn it off and on again for another variation");
+    lockBtn.onClick = [this]() {
+        chainProcessor.setRandomLocked(lockBtn.getToggleState());
+        if (onStateChanged)
+            onStateChanged();
+    };
+    addAndMakeVisible(lockBtn);
+
     // Master Bypass button
     bypassBtn.setClickingTogglesState(true);
     bypassBtn.setToggleState(chainProcessor.isMasterBypassed(), juce::dontSendNotification);
@@ -141,6 +154,7 @@ void HeaderComponent::timerCallback()
     if (!rootKeyBox.isPopupActive() && !scaleTypeBox.isPopupActive())
         syncScaleBoxes();
     bypassBtn.setToggleState(chainProcessor.isMasterBypassed(), juce::dontSendNotification);
+    lockBtn.setToggleState(chainProcessor.isRandomLocked(), juce::dontSendNotification);
 }
 
 HeaderComponent::~HeaderComponent()
@@ -443,6 +457,9 @@ void HeaderComponent::resized()
 
     right -= 44;
     randomAllBtn.setBounds(right, y, 40, h);
+
+    right -= 46;
+    lockBtn.setBounds(right, y, 42, h);
 
     right -= 46;
     kbdToggleBtn.setBounds(right, y, 42, h);

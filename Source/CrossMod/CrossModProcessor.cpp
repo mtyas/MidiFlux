@@ -16,6 +16,9 @@ CrossModProcessor::CrossModProcessor()
                                  apvts.getRawParameterValue(CrossModIDs::modSlotCurve(i).getParamID()) };
     }
 
+    for (int i = 0; i < 16; ++i)
+        seqSteps[(size_t) i] = apvts.getRawParameterValue(CrossModIDs::seqStep(i).getParamID());
+
     for (int oscillator = 0; oscillator < 2; ++oscillator)
         engine.setDrawnWave(oscillator, std::make_shared<const WaveTable>(WaveFrames::getDefault()));
     apvts.state.addListener(this);
@@ -101,6 +104,8 @@ void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         buffer.clear(i, 0, buffer.getNumSamples());
 
     // 1. Host BPM
+    double bpm = 120.0, quarterNotes = 0.0;
+    bool playing = false;
     if (auto* playHead = getPlayHead())
     {
         if (auto position = playHead->getPosition())
@@ -108,10 +113,17 @@ void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             if (position->getBpm().hasValue())
             {
                 engine.setBpm(*position->getBpm());
+                bpm = *position->getBpm();
+            }
+            if (position->getIsPlaying() && position->getPpqPosition().hasValue())
+            {
+                playing = true;
+                quarterNotes = *position->getPpqPosition();
             }
         }
     }
 
+    updateClocks(bpm > 20.0 ? bpm : 120.0, playing, quarterNotes);
     engine.getMpe().configure(raw.mpeOn->load() > 0.5f, raw.mpeBendRange->load(), 2.0f);
 
     // 2. Render up to each MIDI event (including the on-screen keyboard's), then apply it, so notes
@@ -130,6 +142,52 @@ void CrossModProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     renderRange(buffer, position, numSamples);
 }
 
+void CrossModProcessor::updateClocks(double bpm, bool playing, double quarterNotes)
+{
+    const double samplesPerQuarter = getSampleRate() * 60.0 / bpm;
+    const auto beats = [](CrossModRawParams::Value rate) { return (double) LFO::getSyncBeats((int) rate->load()); };
+
+    const double seqBeats = beats(raw.seqRate);
+    std::array<float, 16> steps;
+    for (size_t i = 0; i < steps.size(); ++i)
+        steps[i] = seqSteps[i]->load();
+    engine.getStepModulator().configure((int) raw.seqLength->load(), raw.seqGlide->load(), steps);
+    engine.getStepModulator().setClock(seqBeats * samplesPerQuarter, playing, quarterNotes / seqBeats);
+    seqFollowsHost = playing;
+
+    const bool on = raw.arpOn->load() > 0.5f;
+    if (on != arpActive)
+    {
+        // Notes that are held right now do not change sides
+        arpActive = on;
+        arpeggiator.clear();
+        engine.allNotesOff();
+    }
+    const double arpBeats = beats(raw.arpRate);
+    arpeggiator.configure(static_cast<Arpeggiator::Mode>((int) raw.arpMode->load()), (int) raw.arpOctaves->load(), raw.arpGate->load());
+    arpeggiator.setHold(raw.arpHold->load() > 0.5f);
+    arpeggiator.setClock(arpBeats * samplesPerQuarter, playing, quarterNotes / arpBeats);
+}
+
+void CrossModProcessor::startNote(int note, float velocity, int channel)
+{
+    engine.setNoteStartParameters(static_cast<VoiceMode>((int) raw.voiceMode->load()),
+                                  raw.osc1Glide->load(), raw.osc2Glide->load(),
+                                  raw.lfo1Retrig->load() > 0.5f, raw.lfo2Retrig->load() > 0.5f);
+    engine.setUnison((int) raw.unisonVoices->load(), raw.unisonDetune->load(), raw.unisonWidth->load());
+    if (!seqFollowsHost && engine.getActiveVoiceMask() == 0)
+        engine.getStepModulator().restart();
+    engine.noteOn(note, velocity, channel);
+}
+
+void CrossModProcessor::playArpeggiator()
+{
+    for (const auto& note : arpeggiator.takeEnding())
+        engine.noteOff(note.number, note.channel);
+    for (const auto& note : arpeggiator.takeStarting())
+        startNote(note.number, note.velocity, note.channel);
+}
+
 void CrossModProcessor::handleMidiMessage(const juce::MidiMessage& msg)
 {
     if (engine.getMpe().handle(msg))
@@ -138,17 +196,17 @@ void CrossModProcessor::handleMidiMessage(const juce::MidiMessage& msg)
     const int channel = engine.getMpe().noteChannel(msg);
     if (msg.isNoteOn())
     {
-        engine.setNoteStartParameters(static_cast<VoiceMode>((int) raw.voiceMode->load()),
-                                      raw.osc1Glide->load(), raw.osc2Glide->load(),
-                                      raw.lfo1Retrig->load() > 0.5f, raw.lfo2Retrig->load() > 0.5f);
-        engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity(), channel);
+        if (arpActive) arpeggiator.noteOn(msg.getNoteNumber(), msg.getFloatVelocity(), channel);
+        else           startNote(msg.getNoteNumber(), msg.getFloatVelocity(), channel);
     }
     else if (msg.isNoteOff())
     {
-        engine.noteOff(msg.getNoteNumber(), channel);
+        if (arpActive) arpeggiator.noteOff(msg.getNoteNumber(), channel);
+        else           engine.noteOff(msg.getNoteNumber(), channel);
     }
     else if (msg.isAllNotesOff() || msg.isAllSoundOff())
     {
+        arpeggiator.clear();
         engine.allNotesOff();
     }
     else if (msg.isPitchWheel())
@@ -160,7 +218,11 @@ void CrossModProcessor::handleMidiMessage(const juce::MidiMessage& msg)
         if (msg.getControllerNumber() == 1) // Mod Wheel
             engine.setModWheel(msg.getControllerValue() / 127.0f);
         else if (msg.getControllerNumber() == 64) // Sustain Pedal
-            engine.setSustainPedal(msg.getControllerValue() >= 64);
+        {
+            // With the arpeggiator on, the pedal keeps the chord instead of blurring its notes
+            arpeggiator.setPedal(msg.getControllerValue() >= 64);
+            engine.setSustainPedal(!arpActive && msg.getControllerValue() >= 64);
+        }
 
         midiLearnManager.processMidiController(msg, apvts);
     }
@@ -176,9 +238,16 @@ void CrossModProcessor::renderRange(juce::AudioBuffer<float>& buffer, int start,
     constexpr int maxStep = 64;
     while (start < end)
     {
-        const int length = juce::jmin(maxStep, end - start);
+        int length = juce::jmin(maxStep, end - start);
+        if (arpActive)
+        {
+            if (arpeggiator.samplesUntilEvent() <= 0)
+                playArpeggiator();
+            length = juce::jlimit(1, length, arpeggiator.samplesUntilEvent());
+        }
         juce::AudioBuffer<float> part(buffer.getArrayOfWritePointers(), buffer.getNumChannels(), start, length);
         renderPart(part);
+        arpeggiator.advance(length);
         start += length;
     }
 }
@@ -195,6 +264,9 @@ void CrossModProcessor::renderPart(juce::AudioBuffer<float>& buffer)
                                 slot.amount->load(),
                                 static_cast<ModCurve>((int) slot.curve->load()));
     }
+    engine.setFilterModel(static_cast<FilterModel>((int) raw.filterModel->load()));
+    engine.setUnison((int) raw.unisonVoices->load(), raw.unisonDetune->load(), raw.unisonWidth->load());
+    engine.setStepRoute(static_cast<ModDestination>((int) raw.seqDest->load()), raw.seqAmount->load());
     engine.setDrawnWaveUse(raw.osc1Drawn->load() > 0.5f, raw.osc1WavePos->load(),
                            raw.osc2Drawn->load() > 0.5f, raw.osc2WavePos->load());
 
@@ -401,6 +473,7 @@ void CrossModProcessor::setStateInformation(const void* data, int sizeInBytes)
         auto state = juce::ValueTree::fromXml(*xmlState);
         removeMidiMappings(state);
         state.removeProperty("tuning", nullptr);
+        ParameterFactory::fillMissing(state, *this);
         engine.getTuning().fromText(xmlState->getStringAttribute("tuning"));
         apvts.replaceState(state);
         midiLearnManager.loadFromXml(*xmlState);
@@ -422,7 +495,9 @@ bool CrossModProcessor::loadPresetFromFile(const juce::File& file)
     std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
     {
-        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+        auto state = juce::ValueTree::fromXml(*xml);
+        ParameterFactory::fillMissing(state, *this);
+        apvts.replaceState(state);
         return true;
     }
     return false;

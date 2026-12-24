@@ -20,7 +20,7 @@
    - 5.1 [Timeline & Block Editor](#51-timeline--block-editor)
    - 5.2 [DAW Song Synchronization](#52-daw-song-synchronization)
    - 5.3 [Progression Presets & File Management](#53-progression-presets--file-management)
-6. [The 16 Processing Modules (Complete Reference)](#6-the-16-processing-modules-complete-reference)
+6. [The 19 Processing Modules (Complete Reference)](#6-the-19-processing-modules-complete-reference)
    - 6.1 [Arpeggiator](#61-arpeggiator)
    - 6.2 [Chord Generator](#62-chord-generator)
    - 6.3 [Euclidean Rhythm Generator](#63-euclidean-rhythm-generator)
@@ -37,6 +37,9 @@
    - 6.14 [Mutator](#614-mutator)
    - 6.15 [Filter (Key & Velocity Splitter)](#615-filter-key--velocity-splitter)
    - 6.16 [Mapper / Remapper](#616-mapper--remapper)
+   - 6.17 [Chord Follower](#617-chord-follower)
+   - 6.18 [Voice Leading](#618-voice-leading)
+   - 6.19 [Channel Spread](#619-channel-spread)
 7. [Virtual Performance Keyboard](#7-virtual-performance-keyboard)
 8. [Preset Management & State Persistence](#8-preset-management--state-persistence)
 9. [MIDI Learn & Hardware Mapping](#9-midi-learn--hardware-mapping)
@@ -52,7 +55,7 @@
 Whether transforming single-finger notes into intricate neoclassical arpeggios, introducing subtle human micro-timing and loose grooves to rigid MIDI sequences, or driving harmonic song structures using the integrated Scale Progression Sequencer, MidiFlux provides a flexible rack environment where modules can be re-ordered, combined, and routed in series or parallel.
 
 ### Key Capabilities:
-- **16 Modular Processing Blocks**: Covering algorithmic arpeggiation, polyphonic voicing, euclidean polyrhythms, generative micro-mutation, swing/time quantization, and MIDI CC automation.
+- **19 Modular Processing Blocks**: Covering algorithmic arpeggiation, polyphonic voicing, euclidean polyrhythms, generative micro-mutation, swing/time quantization, and MIDI CC automation.
 - **Scale Progression Sequencer**: Automate musical scale and root changes throughout your DAW project timeline in synchronized blocks (from $1/4$ bar up to $16$ bars).
 - **Flexible Signal Architecture**: Choose between traditional **Series** daisy-chaining and **Parallel** routing per module for complex split-stream layering.
 - **Zero-Allocation Audio Engine**: Pre-allocated scratch buffers, lock-free visual telemetry, and non-blocking thread isolation ensure rock-solid stability and zero audio dropouts.
@@ -115,6 +118,7 @@ The top header provides immediate access to essential session-wide settings:
 - **Master Bypass**: Toggles plugin bypass. When bypassed, incoming MIDI is passed through directly to output untouched.
 - **Global Root & Scale Dropdowns**: Sets the default musical key (e.g., *D Dorian*, *F# Minor*, *C Lydian*) used by all harmonic modules when the Scale Progression Sequencer is off.
 - **Scale Sequencer Toggle**: Expands the Scale Progression Sequencer strip directly below the header.
+- **Lock**: Freezes the random choices of every module. Each bar of the song then sounds the same every time you play it, also when the host loops or you start in the middle, so a take you like comes back. It is saved with the project. Turn it off and on again for another variation. It needs the host to be playing.
 - **Panic Button (!)**: Instantly issues `All Notes Off` (CC 123) and `All Sound Off` (CC 120) across all 16 MIDI channels, immediately silencing any hung notes.
 - **Dice Randomizer (🎲)**: Generates an entirely fresh, musically coherent rack configuration. Clears existing modules and spawns between 1 and 6 distinct modules with randomized parameters and creative routings.
 
@@ -185,7 +189,7 @@ Progressions can be saved and recalled independently of overall plugin presets:
 
 ---
 
-## 6. The 16 Processing Modules (Complete Reference)
+## 6. The 19 Processing Modules (Complete Reference)
 
 ---
 
@@ -391,6 +395,39 @@ Remaps specific input pitches to new target notes, ideal for custom drum rack co
 
 ---
 
+### 6.17 Chord Follower
+Recognises the chord you hold and moves all other notes onto it, so any melody or sequence fits the harmony you play. The name of the chord is shown on the module.
+- **Category**: Harmonic
+- **Parameters**:
+  - `Chords From`: **Below Split** takes every note under `Split Note` as part of the chord; **Channel** takes the notes on `Channel`, for a chord track of its own.
+  - `Split Note`: MIDI note number of the split ($60$ = middle C).
+  - `Channel`: Channel of the chord track.
+  - `Move Notes To`: **Chord Notes**, or **Chord Scale**: the global scale if the chord belongs to it, otherwise a scale on the chord's root.
+  - `Play Chord`: Whether the chord itself is heard.
+  - `Keep Last`: Keeps following the last chord after you let go of it.
+
+---
+
+### 6.18 Voice Leading
+Moves each chord to the inversion closest to the chord before, so that single-shape chords flow the way a pianist would play them. Put it after the Chord Generator.
+- **Category**: Harmonic
+- **Parameters**:
+  - `Lowest` / `Highest`: The range the chords stay in, as MIDI note numbers.
+  - `Leave Below`: Notes under this one, such as a bass line, stay as played.
+  - `Start Over`: After a pause this long, the next chord is played as it comes in.
+
+---
+
+### 6.19 Channel Spread
+Sends notes to several MIDI channels, so that one part plays several instruments.
+- **Category**: Utility
+- **Parameters**:
+  - `Mode`: **Take Turns** (skips channels that are still playing), **Low to High**, **Random** or **Soft to Loud**.
+  - `First Channel` / `Channels`: Which channels are used.
+  - `Controllers`: **To All** copies pedals, wheels and pitch bend to every channel.
+
+---
+
 ## 7. Virtual Performance Keyboard
 
 MidiFlux features a full-width interactive virtual keyboard along the bottom of the interface:
@@ -411,6 +448,13 @@ MidiFlux features a full-width interactive virtual keyboard along the bottom of 
    - Engaging the **Hold** button allows you to click multiple keys in succession without releasing them, constructing complex chords on-screen that feed directly into the Arpeggiator or Harmonizer.
 4. **Hidable Drawer**:
    - Click the **Keyboard Toggle** button in the footer to collapse the keyboard when working in compact screen spaces.
+
+### MIDI Monitor
+The strip above the keyboard lights up with the notes coming in (blue) and going out (pink). Click it for a piano roll of the last 8 seconds, and again to go back.
+
+<p align="center">
+  <img src="docs/images/midiflux_piano_roll.png" alt="Harmonic modules and the piano roll" width="90%">
+</p>
 
 ---
 

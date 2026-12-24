@@ -108,6 +108,30 @@ namespace CrossModIDs
     inline const juce::ParameterID mpeOn            { "mpeOn", 1 };
     inline const juce::ParameterID mpeBendRange     { "mpeBendRange", 1 };
 
+    // Filter model
+    inline const juce::ParameterID filterModel      { "filterModel", 1 };
+
+    // Unison in the poly modes
+    inline const juce::ParameterID unisonVoices     { "unisonVoices", 1 };
+    inline const juce::ParameterID unisonDetune     { "unisonDetune", 1 };
+    inline const juce::ParameterID unisonWidth      { "unisonWidth", 1 };
+
+    // Arpeggiator
+    inline const juce::ParameterID arpOn            { "arpOn", 1 };
+    inline const juce::ParameterID arpMode          { "arpMode", 1 };
+    inline const juce::ParameterID arpRate          { "arpRate", 1 };
+    inline const juce::ParameterID arpOctaves       { "arpOctaves", 1 };
+    inline const juce::ParameterID arpGate          { "arpGate", 1 };
+    inline const juce::ParameterID arpHold          { "arpHold", 1 };
+
+    // Step modulator
+    inline const juce::ParameterID seqDest          { "seqDest", 1 };
+    inline const juce::ParameterID seqAmount        { "seqAmount", 1 };
+    inline const juce::ParameterID seqRate          { "seqRate", 1 };
+    inline const juce::ParameterID seqLength        { "seqLength", 1 };
+    inline const juce::ParameterID seqGlide         { "seqGlide", 1 };
+    inline juce::ParameterID seqStep(int step)      { return juce::ParameterID("seqStep_" + juce::String(step), 1); }
+
     // Modulation Effect
     inline const juce::ParameterID modFxType        { "modFxType", 1 };
     inline const juce::ParameterID modFxRate        { "modFxRate", 1 };
@@ -183,6 +207,15 @@ enum class FilterType
     Lowpass12 = 1,
     Bandpass12 = 2,
     Highpass12 = 3
+};
+
+enum class FilterModel
+{
+    Classic = 0,
+    Ladder,
+    Notch,
+    Comb,
+    Vowel
 };
 
 enum class LFOShape
@@ -272,6 +305,10 @@ public:
     static juce::StringArray getOscWaveformChoices();
     static juce::StringArray getSubOscOctaveChoices();
     static juce::StringArray getFilterTypeChoices();
+    static juce::StringArray getFilterModelChoices();
+    static juce::StringArray getArpModeChoices();
+    /** Gives parameters that a saved state does not know yet their default, instead of leaving them as they are */
+    static void fillMissing(juce::ValueTree& state, const juce::AudioProcessor& processor);
     static juce::StringArray getLFOShapeChoices();
     static juce::StringArray getSyncRateChoices();
     static juce::StringArray getModSourceChoices();

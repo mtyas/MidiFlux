@@ -35,6 +35,7 @@ private:
     juce::TextButton undoBtn { "UNDO" };
     juce::TextButton redoBtn { "REDO" };
     juce::TextButton midiBtn { "MIDI" };
+    juce::TextButton patternBtn { "ARP" };
     TuningButton tuneBtn;
     juce::TooltipWindow tooltips { this, 600 };
     std::unique_ptr<juce::FileChooser> fileChooser;
@@ -45,6 +46,7 @@ private:
     CrossModKnob glide1Knob;
     CrossModKnob glide2Knob;
     CrossModKnob voiceXModKnob;
+    CrossModKnob unisonVoicesKnob, unisonDetuneKnob, unisonWidthKnob;
 
     // Osc 1
     juce::ComboBox osc1WaveformBox;
@@ -85,6 +87,8 @@ private:
     CrossModKnob filterKeyTrackKnob;
     CrossModKnob filterEnvAmtKnob;
     juce::ComboBox filterTypeBox;
+    juce::ComboBox filterModelBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> filterModelAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> filterTypeAttachment;
 
     // VCA & Master

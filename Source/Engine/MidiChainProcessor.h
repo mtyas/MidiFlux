@@ -88,6 +88,12 @@ public:
     bool isMasterBypassed() const { return masterBypassed.load(std::memory_order_relaxed); }
     void setMasterBypassed(bool b) { masterBypassed.store(b, std::memory_order_relaxed); }
 
+    /** While locked, random choices depend on the bar of the song, so every playback is the same.
+        Each lock starts a new variation */
+    bool isRandomLocked() const { return randomSeed.load(std::memory_order_relaxed) != 0; }
+    void setRandomLocked(bool shouldBeLocked);
+    int getRandomSeed() const { return randomSeed.load(std::memory_order_relaxed); }
+
     // Scale Progression Sequencer
     ScaleProgression& getScaleProgression() { return scaleProgression; }
     const ScaleProgression& getScaleProgression() const { return scaleProgression; }
@@ -132,6 +138,10 @@ private:
     std::atomic<int> globalScaleType{ 0 };    // Major
     std::atomic<bool> masterBypassed{ false };
     std::atomic<bool> isDawPlayingFlag{ false };
+    std::atomic<int> randomSeed{ 0 };         // 0: not locked
+    juce::int64 lastSeededBar = std::numeric_limits<juce::int64>::min();
+    int lastSeed = 0;
+    void seedBlocksForBar(const BlockContext& ctx);
 
     ScaleProgression scaleProgression;
     ScaleProgression::PlaybackState lastPlaybackState;

@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "DSP/CrossModEngine.h"
+#include "DSP/Arpeggiator.h"
 #include "Parameters/ParameterIDs.h"
 #include "Parameters/RawParams.h"
 #include "Presets/FactoryPresets.h"
@@ -78,6 +79,13 @@ private:
     void handleMidiMessage(const juce::MidiMessage& msg);
     void renderRange(juce::AudioBuffer<float>& buffer, int start, int end);
     void renderPart(juce::AudioBuffer<float>& buffer);
+
+    Arpeggiator arpeggiator;
+    bool arpActive = false, seqFollowsHost = false;
+    std::array<std::atomic<float>*, 16> seqSteps {};
+    void updateClocks(double bpm, bool playing, double quarterNotes);
+    void playArpeggiator();
+    void startNote(int note, float velocity, int channel);
 
     static juce::Identifier getWaveProperty(int oscillator) { return oscillator == 0 ? "osc1Wave" : "osc2Wave"; }
     void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property) override;

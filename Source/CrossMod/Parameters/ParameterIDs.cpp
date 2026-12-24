@@ -39,6 +39,30 @@ juce::StringArray ParameterFactory::getFilterTypeChoices()
     return { "Lowpass 24dB", "Lowpass 12dB", "Bandpass 12dB", "Highpass 12dB" };
 }
 
+juce::StringArray ParameterFactory::getFilterModelChoices()
+{
+    return { "Classic", "Ladder", "Notch", "Comb", "Vowel" };
+}
+
+juce::StringArray ParameterFactory::getArpModeChoices()
+{
+    return { "Up", "Down", "Up / Down", "As Played", "Random", "Chord" };
+}
+
+void ParameterFactory::fillMissing(juce::ValueTree& state, const juce::AudioProcessor& processor)
+{
+    for (auto* parameter : processor.getParameters())
+    {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter);
+        if (ranged == nullptr || state.getChildWithProperty("id", ranged->getParameterID()).isValid())
+            continue;
+        juce::ValueTree child("PARAM");
+        child.setProperty("id", ranged->getParameterID(), nullptr);
+        child.setProperty("value", ranged->convertFrom0to1(ranged->getDefaultValue()), nullptr);
+        state.appendChild(child, nullptr);
+    }
+}
+
 juce::StringArray ParameterFactory::getLFOShapeChoices()
 {
     return { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Sample & Hold" };
@@ -450,6 +474,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
     params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::osc2WavePos, "Osc 2 Wave Position", unit, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>(CrossModIDs::mpeOn, "MPE", false));
     params.push_back(std::make_unique<juce::AudioParameterInt>(CrossModIDs::mpeBendRange, "MPE Bend Range", 1, 96, 48));
+
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(CrossModIDs::filterModel, "Filter Model", getFilterModelChoices(), 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>(CrossModIDs::unisonVoices, "Unison Voices", 1, 4, 1));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::unisonDetune, "Unison Detune",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f, 0.5f), 12.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::unisonWidth, "Unison Width", unit, 0.6f));
+
+    params.push_back(std::make_unique<juce::AudioParameterBool>(CrossModIDs::arpOn, "Arp", false));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(CrossModIDs::arpMode, "Arp Mode", getArpModeChoices(), 0));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(CrossModIDs::arpRate, "Arp Rate", getSyncRateChoices(), 2));
+    params.push_back(std::make_unique<juce::AudioParameterInt>(CrossModIDs::arpOctaves, "Arp Octaves", 1, 4, 1));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::arpGate, "Arp Gate",
+        juce::NormalisableRange<float>(0.05f, 1.0f, 0.01f), 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(CrossModIDs::arpHold, "Arp Hold", false));
+
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(CrossModIDs::seqDest, "Seq Destination", getModDestinationChoices(), 0));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::seqAmount, "Seq Amount",
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.005f), 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(CrossModIDs::seqRate, "Seq Rate", getSyncRateChoices(), 2));
+    params.push_back(std::make_unique<juce::AudioParameterInt>(CrossModIDs::seqLength, "Seq Length", 1, 16, 16));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::seqGlide, "Seq Glide", unit, 0.0f));
+    for (int i = 0; i < 16; ++i)
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::seqStep(i), "Seq Step " + juce::String(i + 1),
+            juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
 
     return { params.begin(), params.end() };
 }

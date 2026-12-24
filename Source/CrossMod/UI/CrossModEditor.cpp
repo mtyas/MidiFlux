@@ -1,4 +1,5 @@
 #include "CrossModEditor.h"
+#include "PatternComponent.h"
 
 CrossModEditor::CrossModEditor(CrossModProcessor& p)
     : AudioProcessorEditor(&p),
@@ -105,6 +106,13 @@ CrossModEditor::CrossModEditor(CrossModProcessor& p)
     midiBtn.setTooltip("View or manage MIDI Learn mappings");
     midiBtn.onClick = [this]() { showMidiMenu(); };
     addAndMakeVisible(midiBtn);
+    patternBtn.setTooltip("Arpeggiator and step modulator");
+    patternBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xfff39c12));
+    patternBtn.onClick = [this]()
+    {
+        juce::CallOutBox::launchAsynchronously(std::make_unique<PatternComponent>(processor), patternBtn.getBounds(), this);
+    };
+    addAndMakeVisible(patternBtn);
     tuneBtn.onTuningChanged = [this]() { processor.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true)); };
     addAndMakeVisible(tuneBtn);
 
@@ -132,6 +140,9 @@ CrossModEditor::CrossModEditor(CrossModProcessor& p)
     glide1Knob.init(*this, apvts, mlm, CrossModIDs::osc1Glide, "GLIDE 1", VintageLookAndFeel::Ivory, " s");
     glide2Knob.init(*this, apvts, mlm, CrossModIDs::osc2Glide, "GLIDE 2", VintageLookAndFeel::Ivory, " s");
     voiceXModKnob.init(*this, apvts, mlm, CrossModIDs::voiceCrossMod, "VOICE X-MOD", VintageLookAndFeel::Crimson, "");
+    unisonVoicesKnob.init(*this, apvts, mlm, CrossModIDs::unisonVoices, "UNISON", VintageLookAndFeel::Ivory, "");
+    unisonDetuneKnob.init(*this, apvts, mlm, CrossModIDs::unisonDetune, "DETUNE", VintageLookAndFeel::Ivory, " ct");
+    unisonWidthKnob.init(*this, apvts, mlm, CrossModIDs::unisonWidth, "SPREAD", VintageLookAndFeel::Ivory, "");
 
     // 3. Oscillator 1 Controls
     auto oscWaveforms = ParameterFactory::getOscWaveformChoices();
@@ -197,6 +208,12 @@ CrossModEditor::CrossModEditor(CrossModProcessor& p)
     addAndMakeVisible(filterTypeBox);
     filterTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         apvts, CrossModIDs::filterType.getParamID(), filterTypeBox);
+
+    filterModelBox.addItemList(ParameterFactory::getFilterModelChoices(), 1);
+    filterModelBox.setTooltip("Comb: CUTOFF is the pitch, RESONANCE how long it rings. Vowel: CUTOFF moves from U to I.");
+    addAndMakeVisible(filterModelBox);
+    filterModelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        apvts, CrossModIDs::filterModel.getParamID(), filterModelBox);
 
     // 7. VCA & Master Controls
     masterVolumeKnob.init(*this, apvts, mlm, CrossModIDs::masterVolume, "MASTER", VintageLookAndFeel::Gold, "");
@@ -483,6 +500,15 @@ void CrossModEditor::timerCallback()
     }
 
     fxSectionComponent.updateSyncState();
+    patternBtn.setToggleState(getVal(CrossModIDs::arpOn) > 0.5f, juce::dontSendNotification);
+    {
+        const auto model = static_cast<FilterModel>((int) getVal(CrossModIDs::filterModel));
+        filterTypeBox.setEnabled(model != FilterModel::Notch && model != FilterModel::Vowel);
+        // The unison modes of the voice menu bring their own detuning
+        const bool poly = getVal(CrossModIDs::voiceMode) > 1.5f;
+        for (auto* knob : { &unisonVoicesKnob, &unisonDetuneKnob, &unisonWidthKnob })
+            knob->slider->setAlpha(poly ? 1.0f : 0.4f);
+    }
 
     visualizer.setParams(getVal(CrossModIDs::crossMod1to2),
                          getVal(CrossModIDs::crossMod2to1),
@@ -656,6 +682,7 @@ void CrossModEditor::resized()
     redoBtn.setBounds(innerX + 625, 12, 44, 24);
     midiBtn.setBounds(innerX + 673, 12, 38, 24);
     tuneBtn.setBounds(innerX + 714, 12, 40, 24);
+    patternBtn.setBounds(innerX + 757, 12, 34, 24);
 
     // ==========================================
     // ROW 1: SOUND GENERATION & FILTERING
@@ -695,7 +722,8 @@ void CrossModEditor::resized()
 
     // 5. Filter (VCF) (w: 205)
     int fX = innerX + 650;
-    filterTypeBox.setBounds(fX + 10, r1Y + 24, 135, 22);
+    filterModelBox.setBounds(fX + 8, r1Y + 24, 84, 22);
+    filterTypeBox.setBounds(fX + 95, r1Y + 24, 104, 22);
     filterCutoffKnob.setBounds(fX + 6, r1Y + 50, 62, 76);
     filterResoKnob.setBounds(fX + 71, r1Y + 50, 62, 76);
     filterDriveKnob.setBounds(fX + 136, r1Y + 50, 62, 76);
@@ -717,9 +745,12 @@ void CrossModEditor::resized()
     // 1. Voice Engine & Polyphony (w: 205)
     int vEngX = innerX;
     voiceModeBox.setBounds(vEngX + 10, r2Y + 28, 185, 24);
-    glide1Knob.setBounds(vEngX + 4, r2Y + 68, 62, 146);
-    glide2Knob.setBounds(vEngX + 68, r2Y + 68, 62, 146);
-    voiceXModKnob.setBounds(vEngX + 132, r2Y + 68, 68, 146);
+    glide1Knob.setBounds(vEngX + 4, r2Y + 58, 62, 78);
+    glide2Knob.setBounds(vEngX + 68, r2Y + 58, 62, 78);
+    voiceXModKnob.setBounds(vEngX + 132, r2Y + 58, 68, 78);
+    unisonVoicesKnob.setBounds(vEngX + 4, r2Y + 140, 62, 78);
+    unisonDetuneKnob.setBounds(vEngX + 68, r2Y + 140, 62, 78);
+    unisonWidthKnob.setBounds(vEngX + 135, r2Y + 140, 62, 78);
 
     // 2. LFO 1 & 2 (w: 155)
     int lfoX = innerX + 211;

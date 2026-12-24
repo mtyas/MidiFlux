@@ -15,6 +15,9 @@
 #include "../Blocks/DelayBlock.h"
 #include "../Blocks/EuclideanBlock.h"
 #include "../Blocks/HarmonizerBlock.h"
+#include "../Blocks/ChordFollowBlock.h"
+#include "../Blocks/VoiceLeadingBlock.h"
+#include "../Blocks/ChannelSpreadBlock.h"
 
 namespace MidiFlux
 {
@@ -34,6 +37,8 @@ const std::vector<BlockCatalogItem>& MidiBlockFactory::getCatalog()
         { "scale_quantize", "Scale Quantizer",       "Harmonic",   juce::Colour(0xff6366f1), []() { return std::make_unique<ScaleQuantizeBlock>(); } },
         { "harmonizer",     "Harmonizer",            "Harmonic",   juce::Colour(0xff9333ea), []() { return std::make_unique<HarmonizerBlock>(); } },
         { "transpose",      "Transpose",             "Harmonic",   juce::Colour(0xff8b5cf6), []() { return std::make_unique<TransposeBlock>(); } },
+        { "chord_follow",   "Chord Follower",        "Harmonic",   juce::Colour(0xffc084fc), []() { return std::make_unique<ChordFollowBlock>(); } },
+        { "voice_leading",  "Voice Leading",         "Harmonic",   juce::Colour(0xff818cf8), []() { return std::make_unique<VoiceLeadingBlock>(); } },
 
         // Timing
         { "time_quantize",  "Time Quantizer",        "Timing",     juce::Colour(0xff06b6d4), []() { return std::make_unique<TimeQuantizeBlock>(); } },
@@ -46,7 +51,8 @@ const std::vector<BlockCatalogItem>& MidiBlockFactory::getCatalog()
         // Utility
         { "mapper",         "Mapper",                "Utility",    juce::Colour(0xff0ea5e9), []() { return std::make_unique<MapperBlock>(); } },
         { "transform",      "Invert & Mirror",       "Utility",    juce::Colour(0xffec4899), []() { return std::make_unique<TransformBlock>(); } },
-        { "lfo",            "MIDI LFO",              "Utility",    juce::Colour(0xffd946ef), []() { return std::make_unique<LfoBlock>(); } }
+        { "lfo",            "MIDI LFO",              "Utility",    juce::Colour(0xffd946ef), []() { return std::make_unique<LfoBlock>(); } },
+        { "channel_spread", "Channel Spread",        "Utility",    juce::Colour(0xff22d3ee), []() { return std::make_unique<ChannelSpreadBlock>(); } }
     };
     return catalog;
 }

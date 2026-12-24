@@ -72,6 +72,11 @@ target_sources(MidiFlux PRIVATE
     Source/Blocks/EuclideanBlock.h
     Source/Blocks/EuclideanBlock.cpp
     Source/Blocks/HarmonizerBlock.h
+    Source/Blocks/BasicBlock.h
+    Source/Blocks/ChordFollowBlock.h
+    Source/Blocks/VoiceLeadingBlock.h
+    Source/Blocks/ChannelSpreadBlock.h
+    Source/Common/ChordDetector.h
     Source/Blocks/HarmonizerBlock.cpp
 
     # Engine
