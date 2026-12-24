@@ -107,6 +107,10 @@ jobs:
               codesign --verify --strict "$b"
             done
 
+      - name: Validate plugins (pluginval, clap-validator)
+        shell: bash
+        run: .github/scripts/validate-plugins.sh build
+
       - name: Stage Artifacts (macOS)
         if: runner.os == 'macOS'
         run: |
