@@ -495,6 +495,7 @@ public:
 
         float effectiveCutoff = filterCutoffBase * cutoffScale.get(totalCutoffOctaves, [](float octaves) { return std::exp2(octaves); });
         effectiveCutoff = std::clamp(effectiveCutoff, 15.0f, 20000.0f);
+        currentCutoff = effectiveCutoff;
 
         float effectiveResonance = std::clamp(filterResonanceBase + offsets.filterResonance, 0.0f, 1.0f);
         filterL.setParameters(effectiveCutoff, effectiveResonance, filterType, filterDrive);
@@ -538,6 +539,8 @@ public:
             outR = vcaOutR * panR * 1.41421356f;
         }
     }
+
+    float getCurrentCutoff() const noexcept { return currentCutoff; }
 
     // Populate the per-voice modulation sources for the matrix
     void fillModSources(ModSourceValues& sources, float globalLfo1, float globalLfo2,
@@ -610,6 +613,7 @@ private:
     }
 
     Cached glideRate1, glideRate2, pitch1, pitch2, subPitch, cutoffScale;
+    float currentCutoff = 0.0f;
     float cachedWidth = -1.0f;
     float osc1L = 0.0f, osc1R = 0.0f, osc2L = 0.0f, osc2R = 0.0f;
     float cachedPan = -2.0f;

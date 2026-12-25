@@ -295,6 +295,7 @@ void PresetManager::applyPreset(MidiChainProcessor& chain, int presetIndex)
     if (presetIndex >= 0 && presetIndex < static_cast<int>(activePresets.size()))
     {
         chain.setState(activePresets[presetIndex].state);
+        chain.setPresetName(activePresets[presetIndex].name);
     }
 }
 

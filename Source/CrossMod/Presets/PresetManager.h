@@ -23,6 +23,8 @@ public:
     juce::String getPresetName(int index) const;
     int getCurrentPresetIndex() const { return currentPresetIndex; }
     juce::String getCurrentPresetName() const { return currentPresetName; }
+    /** Only the name, for a project that is opened again. The index is -1 if there is no such preset here */
+    void setCurrentPresetName(const juce::String& name);
 
     bool loadPreset(int index);
     bool loadPresetFromFile(const juce::File& file, bool copyToPresetsFolder = false);

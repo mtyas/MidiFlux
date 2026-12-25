@@ -91,7 +91,7 @@ private:
     {
         static const Definitions defs = {{
             { "chordSource",  "Chords From", 0.0f, 1.0f, 0.0f, 1.0f, "", { "Below Split", "Channel" } },
-            { "splitNote",    "Split Note", 0.0f, 127.0f, 60.0f, 1.0f, "", {} },
+            { "splitNote",    "Split Note", 0.0f, 127.0f, 60.0f, 1.0f, "note", {} },
             { "chordChannel", "Channel", 1.0f, 16.0f, 16.0f, 1.0f, "", {} },
             { "snapTo",       "Move Notes To", 0.0f, 1.0f, 0.0f, 1.0f, "", { "Chord Notes", "Chord Scale" } },
             { "playChord",    "Play Chord", 0.0f, 1.0f, 1.0f, 1.0f, "", { "Off", "On" } },

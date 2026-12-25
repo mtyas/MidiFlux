@@ -44,7 +44,13 @@ private:
     FastRandom rng;
     double currentSampleRate = 44100.0;
     // Map input note key -> output mutated note key so Note-Off matches!
-    HeldNoteMap<int> pitchMap;
+    struct Changed { int outKey = 0; juce::int64 start = 0; };
+    HeldNoteMap<Changed> pitchMap;
+
+    // A note that slips can start, and so also end, in a later buffer
+    struct Later { juce::int64 time = 0; int outKey = 0; uint8_t velocity = 0; /* 0 ends the note */ };
+    FixedVector<Later, 256> waiting;
+    juce::int64 sampleClock = 0;
 };
 
 } // namespace MidiFlux

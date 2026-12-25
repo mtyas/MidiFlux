@@ -4,13 +4,14 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../Parameters/ParameterIDs.h"
 #include "../DSP/Modulation/ModEngine.h"
+#include "OmniKnob.h"
 #include <vector>
 
 class XYPadComponent : public juce::Component,
                        private juce::Timer
 {
 public:
-    XYPadComponent(juce::AudioProcessorValueTreeState& apvts, ModEngine& modEngine, int padIndex = 1);
+    XYPadComponent(juce::AudioProcessorValueTreeState& apvts, TransientSplitEngine& engine, int padIndex);
     ~XYPadComponent() override;
 
     void paint(juce::Graphics& g) override;
@@ -19,6 +20,8 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
 
 private:
     void timerCallback() override;
@@ -37,11 +40,9 @@ private:
     juce::Label coordsLabel;
     juce::TextButton recButton { "REC" };
     juce::TextButton loopButton { "LOOP" };
-    juce::TextButton clearButton { "CLR" };
-    juce::Slider speedSlider;
-    juce::Label speedLabel;
+    juce::TextButton clearButton { "CLEAR" };
+    OmniKnob speed;
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> speedAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> loopAttachment;
 
     juce::Rectangle<int> padBounds;

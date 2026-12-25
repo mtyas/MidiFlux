@@ -27,6 +27,7 @@ public:
     bool isPresetFactory(int index) const;
 
     void loadPreset(int index);
+    juce::String getCurrentPresetName() const; // the last one loaded or saved; empty if there was none
     bool saveCurrentPresetAs(const juce::String& presetName, const juce::String& category = "User");
     bool overwritePreset(int index);
     bool deletePreset(int index);
@@ -37,6 +38,8 @@ public:
     const std::vector<PresetItem>& getAllPresets() const noexcept { return presetList; }
 
 private:
+    void loadFactoryPreset(const PresetItem& item);
+
     juce::AudioProcessorValueTreeState& apvts;
     std::vector<PresetItem> presetList;
 };

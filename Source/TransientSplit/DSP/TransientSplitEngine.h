@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "DisplayFeed.h"
 #include "TransientExtractor.h"
 #include "FilterBank3.h"
 #include "PreProcessors/MidSideSplitter.h"
@@ -57,6 +58,7 @@ public:
         transientChain.prepare(currentSampleRate, currentMaxBlockSize);
         sustainChain.prepare(currentSampleRate, currentMaxBlockSize);
         modEngine.prepare(currentSampleRate);
+        display.prepare(currentSampleRate);
 
         dryBufferL.resize(currentMaxBlockSize, 0.0f);
         dryBufferR.resize(currentMaxBlockSize, 0.0f);
@@ -290,7 +292,11 @@ public:
 
     float getMatchGainDb() const noexcept { return 20.0f * std::log10(matchGainShown.load(std::memory_order_relaxed)); }
 
-    void setHostBpm(double bpm) { modEngine.setBpm(bpm); }
+    void setHostBpm(double bpm)
+    {
+        modEngine.setBpm(bpm);
+        display.setBpm(bpm);
+    }
     void syncToHostPosition(double ppqPosition, bool isPlaying) { modEngine.syncToHostPosition(ppqPosition, isPlaying); }
 
     void process(juce::AudioBuffer<float>& mainBuffer,
@@ -423,6 +429,10 @@ public:
                                      spatialBufferL.data(), spatialBufferR.data(),
                                      numSamples);
 
+        const bool watched = display.isWatched();
+        if (watched)
+            showSplits(inL, inR, numSamples);
+
         // Clear Output Bus Accumulators
         std::fill(bus1AccumL.begin(), bus1AccumL.begin() + numSamples, 0.0f);
         std::fill(bus1AccumR.begin(), bus1AccumR.begin() + numSamples, 0.0f);
@@ -489,14 +499,21 @@ public:
                 }
             }
 
+            if (watched)
+                display.setSlotIn(s, DisplayFeed::peak(modularSlotBufferL[s].data(), modularSlotBufferR[s].data(), numSamples));
+
             if (slot.getBypassed())
             {
+                if (watched)
+                    display.setSlotOut(s, 0.0f);
                 std::fill(modularSlotBufferL[s].begin(), modularSlotBufferL[s].begin() + numSamples, 0.0f);
                 std::fill(modularSlotBufferR[s].begin(), modularSlotBufferR[s].begin() + numSamples, 0.0f);
                 continue;
             }
 
             slot.process(modularSlotBufferL[s].data(), modularSlotBufferR[s].data(), numSamples);
+            if (watched)
+                display.setSlotOut(s, DisplayFeed::peak(modularSlotBufferL[s].data(), modularSlotBufferR[s].data(), numSamples));
 
             const int dest = slotDestinations[s];
             const float* outSlotL = modularSlotBufferL[s].data();
@@ -695,6 +712,7 @@ public:
         meterOutput.store(peakOut, std::memory_order_relaxed);
     }
 
+    DisplayFeed& getDisplay() noexcept { return display; }
     TransientExtractor& getExtractor() noexcept { return extractor; }
     FilterBank3& getFilterBank() noexcept { return filterBank; }
     EffectChain& getTransientChain() noexcept { return transientChain; }
@@ -733,6 +751,20 @@ private:
             case 16: return { spatialBufferL.data(), spatialBufferR.data() };
             default: return { inL, inR };
         }
+    }
+
+    void showSplits(const float* inL, const float* inR, int numSamples) noexcept
+    {
+        display.beginBlock(numSamples);
+        std::array<float, DisplayFeed::numSplits> levels {};
+        for (int choice = 1; choice < DisplayFeed::numSplits; ++choice)
+        {
+            const auto [l, r] = getSplit(choice, inL, inR);
+            levels[static_cast<size_t>(choice)] = DisplayFeed::peak(l, r, numSamples);
+            display.setSplit(choice, levels[static_cast<size_t>(choice)]);
+        }
+        display.addSound(inL, inR, harmonicBufferL.data(), noiseBufferL.data(), numSamples);
+        display.addHistory({ levels[1], levels[2], levels[3], levels[11], levels[12], dynamicSplitter.getLevel(), phaseSpatialSplitter.getCorrelation() }, numSamples);
     }
 
     void resetFrameSplitter() noexcept
@@ -972,4 +1004,5 @@ private:
 
     std::vector<VisualizerPoint> visRingBuffer;
     std::atomic<int> visWriteIndex { 0 };
+    DisplayFeed display;
 };

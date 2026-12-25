@@ -431,16 +431,22 @@ void ArpeggiatorBlock::processBlock(const juce::MidiBuffer& inputMidi,
     int ePulses = static_cast<int>(std::round(euclideanPulses));
     int eSteps = static_cast<int>(std::round(euclideanSteps));
 
+    // Swing starts every second step later, by up to three eighths of a step
+    const double late = swing * 0.5;
+    const auto stepAt = [&](double phase)
+    {
+        const double position = phase / division, whole = std::floor(position);
+        const auto step = static_cast<juce::int64>(whole);
+        return (step & 1) != 0 && position - whole < late ? step - 1 : step;
+    };
+
     for (int s = 0; s < ctx.numSamples; ++s)
     {
         double oldPhase = phaseInQuarterNotes;
         phaseInQuarterNotes += quartersPerSample;
 
         // Check if we crossed a step boundary
-        int oldStep = static_cast<int>(std::floor(oldPhase / division));
-        int newStep = static_cast<int>(std::floor(phaseInQuarterNotes / division));
-
-        if (newStep > oldStep)
+        if (stepAt(phaseInQuarterNotes) > stepAt(oldPhase))
         {
             currentStepIndex++;
 

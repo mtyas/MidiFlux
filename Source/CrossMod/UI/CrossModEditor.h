@@ -1,143 +1,121 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <juce_audio_processors/juce_audio_processors.h>
-#include "VintageLookAndFeel.h"
+#include "CrossModKnob.h"
 #include "CrossModVisualizer.h"
 #include "ModMatrixComponent.h"
 #include "FxSectionComponent.h"
-#include "CrossModKnob.h"
+#include "PatternComponent.h"
 #include "TuningButton.h"
 #include "PresetBox.h"
-#include "WaveEditorComponent.h"
+#include "WaveView.h"
+#include "FilterGraph.h"
+#include "LfoGraph.h"
 #include "EnvelopeGraph.h"
-#include "../CrossModProcessor.h"
 
-class CrossModEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, public juce::Timer
+/** Everything in the window, laid out for one size. The editor scales it */
+class CrossModContent : public cm::Root, private cm::Moving
 {
 public:
-    explicit CrossModEditor(CrossModProcessor& p);
-    ~CrossModEditor() override;
+    static constexpr int width = 1240, height = 800;
 
-    void paint(juce::Graphics& g) override;
+    explicit CrossModContent(CrossModProcessor&);
+    void paint(juce::Graphics&) override;
     void resized() override;
-    void timerCallback() override;
+
+    /** 0: the matrix, 1: arpeggiator, steps and audio input */
+    void showPage(int page);
+
+private:
+    struct Oscillator
+    {
+        Oscillator(CrossModProcessor& p, int i) : view(p, i) {}
+        cm::ChoiceBox wave;
+        WaveView view;
+        CrossModKnob coarse, fine, level, position;
+    };
+    struct Lfo
+    {
+        Lfo(CrossModProcessor& p, int i) : graph(p, i, rate) {}
+        CrossModKnob rate;
+        LfoGraph graph;
+        cm::ChoiceBox shape;
+        cm::Switch sync { "SYNC" }, restart { "RESTART" };
+        bool synced = false;
+    };
+    struct Env
+    {
+        Env(CrossModProcessor& p, int i) : graph(p, i) {}
+        EnvelopeGraph graph;
+        CrossModKnob knobs[4];
+    };
+
+    void tick() override;
+    void setUpHeader();
+    void setUpOscillator(Oscillator&, int);
+    void setUpLfo(Lfo&, int);
+    void attachRate(int lfo);
+    void updatePresetList();
+    void stepPreset(int by);
+    void showPresetMenu();
+    void showMidiMenu();
+    void paintMeters(juce::Graphics&);
+
+    CrossModProcessor& processor;
+    cm::State& state;
+
+    // Header
+    PresetBox presetBox { "CrossMod" };
+    juce::TextButton previousButton { "<" }, nextButton { ">" }, saveButton { "SAVE" }, moreButton { "..." }, undoButton { "UNDO" }, redoButton { "REDO" }, midiButton { "MIDI" };
+    ABButton abButton;
+    TuningButton tuneButton;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::Rectangle<int> voicesArea, meterArea;
+
+    // Sound
+    Oscillator osc1, osc2;
+    WaveView subView;
+    cm::ChoiceBox subWave, subOctave, crossMode, filterModel, filterType;
+    CrossModKnob subLevel, depth12, depth21, cutoff, resonance, drive, track, envAmount, volume, pan, stereoWidth, warmth;
+    CrossModVisualizer scope;
+    FilterGraph filterGraph;
+
+    // Voices and movement
+    cm::ChoiceBox voiceMode;
+    CrossModKnob glide1, glide2, between, unison, detune, spread;
+    Lfo lfo1, lfo2;
+    Env amp, filter, mod;
+
+    // Below
+    juce::TextButton matrixTab { "MATRIX" }, patternTab { "ARP + STEPS" };
+    SourceStrip sources;
+    ModMatrixComponent matrix;
+    PatternComponent pattern;
+    FxSectionComponent effects;
+    DragLine dragLine;
+
+    juce::uint32 voices = 0;
+    float levels[2] {};
+    int holds[2] {};
+    juce::String shownPreset;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrossModContent)
+};
+
+class CrossModEditor : public juce::AudioProcessorEditor
+{
+public:
+    explicit CrossModEditor(CrossModProcessor&);
+    ~CrossModEditor() override;
+    void paint(juce::Graphics& g) override { g.fillAll(VintageLookAndFeel::Colours::background); }
+    void resized() override;
+    bool keyPressed(const juce::KeyPress&) override;
+    CrossModContent& getContent() { return content; }
 
 private:
     CrossModProcessor& processor;
-    VintageLookAndFeel vintageLaf;
-
-    // Header Controls
-    PresetBox presetBox { "CrossMod" };
-    juce::TextButton prevPresetBtn { "<" };
-    juce::TextButton nextPresetBtn { ">" };
-    juce::TextButton savePresetBtn { "SAVE" };
-    juce::TextButton loadPresetBtn { "LOAD" };
-    juce::TextButton openFolderBtn { "DIR" };
-    juce::TextButton undoBtn { "UNDO" };
-    ABButton abBtn;
-    juce::TextButton redoBtn { "REDO" };
-    juce::TextButton midiBtn { "MIDI" };
-    juce::TextButton patternBtn { "ARP" };
-    TuningButton tuneBtn;
+    VintageLookAndFeel look;
+    CrossModContent content;
     juce::TooltipWindow tooltips { this, 600 };
-    std::unique_ptr<juce::FileChooser> fileChooser;
-
-    // Voice & Polyphony
-    juce::ComboBox voiceModeBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> voiceModeAttachment;
-    CrossModKnob glide1Knob;
-    CrossModKnob glide2Knob;
-    CrossModKnob voiceXModKnob;
-    CrossModKnob unisonVoicesKnob, unisonDetuneKnob, unisonWidthKnob;
-
-    // Osc 1
-    juce::ComboBox osc1WaveformBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osc1WaveformAttachment;
-    CrossModKnob osc1CoarseKnob;
-    CrossModKnob osc1FineKnob;
-    CrossModKnob osc1LevelKnob;
-    CrossModKnob osc1WaveKnob;
-    juce::TextButton osc1DrawBtn { "DRAW" };
-
-    // Sub Osc
-    juce::ComboBox subOscWaveformBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> subOscWaveformAttachment;
-    juce::ComboBox subOscOctaveBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> subOscOctaveAttachment;
-    CrossModKnob subOscLevelKnob;
-
-    // Cross-Mod Center
-    juce::ComboBox crossModModeBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> crossModModeAttachment;
-    CrossModKnob crossMod1to2Knob;
-    CrossModKnob crossMod2to1Knob;
-    CrossModVisualizer visualizer;
-
-    // Osc 2
-    juce::ComboBox osc2WaveformBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osc2WaveformAttachment;
-    CrossModKnob osc2CoarseKnob;
-    CrossModKnob osc2FineKnob;
-    CrossModKnob osc2LevelKnob;
-    CrossModKnob osc2WaveKnob;
-    juce::TextButton osc2DrawBtn { "DRAW" };
-
-    // Filter (VCF)
-    CrossModKnob filterCutoffKnob;
-    CrossModKnob filterResoKnob;
-    CrossModKnob filterDriveKnob;
-    CrossModKnob filterKeyTrackKnob;
-    CrossModKnob filterEnvAmtKnob;
-    juce::ComboBox filterTypeBox;
-    juce::ComboBox filterModelBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> filterModelAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> filterTypeAttachment;
-
-    // VCA & Master
-    CrossModKnob masterVolumeKnob;
-    CrossModKnob masterPanKnob;
-    CrossModKnob stereoWidthKnob;
-    CrossModKnob vcaWarmthKnob;
-
-    // LFOs
-    CrossModKnob lfo1RateKnob;
-    juce::ComboBox lfo1ShapeBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lfo1ShapeAttachment;
-    juce::ToggleButton lfo1SyncBtn { "BPM Sync" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lfo1SyncAttachment;
-
-    CrossModKnob lfo2RateKnob;
-    juce::ComboBox lfo2ShapeBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lfo2ShapeAttachment;
-    juce::ToggleButton lfo2SyncBtn { "BPM Sync" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lfo2SyncAttachment;
-
-    // Envelopes (ADSR) - Amp, Filter, Mod
-    CrossModKnob ampAttackKnob, ampDecayKnob, ampSustainKnob, ampReleaseKnob;
-    CrossModKnob filtAttackKnob, filtDecayKnob, filtSustainKnob, filtReleaseKnob;
-    CrossModKnob modAttackKnob, modDecayKnob, modSustainKnob, modReleaseKnob;
-    EnvelopeGraph ampGraph { processor, 0, juce::Colour(0xfff1c40f) };
-    EnvelopeGraph filterGraph { processor, 1, juce::Colour(0xff2ecc71) };
-    EnvelopeGraph modGraph { processor, 2, juce::Colour(0xffe0dcd3) };
-
-    // Modulation Matrix Table (16 Slots)
-    ModMatrixComponent modMatrixComponent;
-
-    // Studio Multi-FX Section (Modulation, Delay, Reverb, Order)
-    FxSectionComponent fxSectionComponent;
-
-    // Metering & Voice display
-    uint32_t activeVoiceMask = 0;
-    float peakMeterL = 0.0f;
-    float peakMeterR = 0.0f;
-
-    void updatePresetList();
-    void showMidiMenu();
-    bool lastLfo1Synced = false;
-    bool lastLfo2Synced = false;
-    void updateLfo1RateAttachment(bool isSynced);
-    void updateLfo2RateAttachment(bool isSynced);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrossModEditor)
 };

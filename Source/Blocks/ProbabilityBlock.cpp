@@ -135,7 +135,7 @@ void ProbabilityBlock::processBlock(const juce::MidiBuffer& inputMidi,
                     const int ghostNote = juce::jlimit(0, 127, note + (rng.nextBool(0.5f) ? 12 : -12));
                     const int delay = samplePos + 100;
                     pendingGhosts.push_back({ delay, ch, ghostNote, (uint8_t) rng.nextInt(15, 35) });
-                    pendingGhosts.push_back({ delay + 150, ch, ghostNote, 0 });
+                    pendingGhosts.push_back({ delay + juce::roundToInt(ctx.sampleRate * 0.06), ch, ghostNote, 0 });
                 }
             }
         }

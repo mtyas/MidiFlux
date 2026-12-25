@@ -1,73 +1,94 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <juce_audio_processors/juce_audio_processors.h>
-#include <array>
-#include "../Parameters/ParameterIDs.h"
+#include "CrossModKnob.h"
 
-class ModMatrixComponent : public juce::Component
+/** The sources of modulation, to drag onto knobs. Each shows its level */
+class SourceStrip : public juce::Component
 {
 public:
-    ModMatrixComponent(juce::AudioProcessorValueTreeState& apvts);
-    ~ModMatrixComponent() override = default;
-
-    void paint(juce::Graphics& g) override;
+    explicit SourceStrip(CrossModProcessor&);
     void resized() override;
 
 private:
-    /** Drag it onto a knob to modulate that knob */
-    struct SourceChip : public juce::Component, public juce::SettableTooltipClient
+    struct Chip : public juce::Component, public juce::SettableTooltipClient, private cm::Moving
     {
-        SourceChip(ModSource s, juce::String t) : source(s), text(std::move(t))
-        {
-            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
-        }
+        Chip(CrossModProcessor&, int source, const juce::String& text);
+        void paint(juce::Graphics&) override;
+        void mouseEnter(const juce::MouseEvent&) override;
+        void mouseExit(const juce::MouseEvent&) override;
+        void mouseDown(const juce::MouseEvent&) override;
+        void mouseDrag(const juce::MouseEvent&) override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void tick() override;
 
-        void paint(juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced(1.0f);
-            g.setColour(juce::Colour(isMouseOver() ? 0xff3a4250 : 0xff282d36));
-            g.fillRoundedRectangle(r, 3.0f);
-            g.setColour(juce::Colour(0xfff39c12));
-            g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-            g.drawText(text, getLocalBounds(), juce::Justification::centred);
-        }
-
-        void mouseEnter(const juce::MouseEvent&) override { repaint(); }
-        void mouseExit(const juce::MouseEvent&) override { repaint(); }
-        void mouseDrag(const juce::MouseEvent& e) override
-        {
-            auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this);
-            if (container != nullptr && e.getDistanceFromDragStart() > 4 && !container->isDragAndDropActive())
-                container->startDragging("modSource:" + juce::String((int) source), this);
-        }
-
-        const ModSource source;
+        CrossModProcessor& processor;
+        const int source;
         const juce::String text;
+        float level = 0.0f;
+        bool used = false;
     };
+    std::vector<std::unique_ptr<Chip>> chips;
+};
 
-    static constexpr int slotsPerPage = 8;
-    void showPage(int newPage);
-    int page = 0;
-    juce::TextButton page1Button { "1-8" }, page2Button { "9-16" };
-    std::vector<std::unique_ptr<SourceChip>> chips;
+/** The line from a source to the mouse while it is dragged */
+class DragLine : public juce::Component
+{
+public:
+    DragLine() { setInterceptsMouseClicks(false, false); }
+    void paint(juce::Graphics&) override;
+};
 
-    struct SlotUI
+/** The 16 connections, all at once */
+class ModMatrixComponent : public juce::Component
+{
+public:
+    explicit ModMatrixComponent(CrossModProcessor&);
+    void resized() override;
+
+private:
+    /** An amount from -100% to 100%: drag it, or click it to type one. The dot is what comes through now */
+    class AmountBar : public juce::Slider
     {
-        std::unique_ptr<juce::Label> titleLabel;
-        std::unique_ptr<juce::ComboBox> sourceBox;
-        std::unique_ptr<juce::ComboBox> destBox;
-        std::unique_ptr<juce::Slider> amountSlider;
-        std::unique_ptr<juce::TextButton> zeroBtn;
-        std::unique_ptr<juce::ComboBox> curveBox;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> curveAttachment;
+    public:
+        AmountBar();
+        void attach(cm::State&, int row);
+        void setLive(float now, bool isUsed);
+        void paint(juce::Graphics&) override;
+        void resized() override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void valueChanged() override;
 
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> sourceAttachment;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> destAttachment;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amountAttachment;
+    private:
+        juce::Label value;
+        std::unique_ptr<cm::State::SliderAttachment> attachment;
+        float live = 0.0f;
+        bool used = false;
     };
 
-    std::array<SlotUI, CrossModIDs::NUM_MOD_SLOTS> slots;
+    /** The response, shown as its curve */
+    class CurveBox : public cm::ChoiceBox
+    {
+    public:
+        void paint(juce::Graphics&) override;
+        void resized() override;
+    };
+
+    struct Row : public juce::Component, private cm::Moving
+    {
+        Row(CrossModProcessor&, int index);
+        void resized() override;
+        void paint(juce::Graphics&) override;
+        void tick() override;
+
+        CrossModProcessor& processor;
+        const int index;
+        cm::ChoiceBox source, dest;
+        AmountBar amount;
+        CurveBox curve;
+        juce::TextButton clear { "x" };
+        int state = -1;
+    };
+    std::vector<std::unique_ptr<Row>> rows;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModMatrixComponent)
 };

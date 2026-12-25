@@ -4,9 +4,9 @@
 const juce::Colour TransientLookAndFeel::bgDark           = juce::Colour(0xff0e1117);
 const juce::Colour TransientLookAndFeel::bgCard           = juce::Colour(0xff161b24);
 const juce::Colour TransientLookAndFeel::bgCardHeader     = juce::Colour(0xff1d2330);
-const juce::Colour TransientLookAndFeel::accentTransient  = juce::Colour(0xff00d4ff); // Bright Cyan
-const juce::Colour TransientLookAndFeel::accentSustain    = juce::Colour(0xffff9900); // Warm Orange
-const juce::Colour TransientLookAndFeel::accentSplit      = juce::Colour(0xffa855f7); // Electric Purple
+const juce::Colour TransientLookAndFeel::accentTransient  = juce::Colour(0xff51c9e1); // Bright Cyan
+const juce::Colour TransientLookAndFeel::accentSustain    = juce::Colour(0xffe1a751); // Warm Orange
+const juce::Colour TransientLookAndFeel::accentSplit      = juce::Colour(0xffa76dde); // Electric Purple
 const juce::Colour TransientLookAndFeel::textBright       = juce::Colour(0xfff0f4f8);
 const juce::Colour TransientLookAndFeel::textMuted        = juce::Colour(0xff8a94a6);
 const juce::Colour TransientLookAndFeel::knobTrack        = juce::Colour(0xff252c3a);
@@ -24,6 +24,14 @@ TransientLookAndFeel::TransientLookAndFeel()
     setColour(juce::PopupMenu::textColourId, textBright);
     setColour(juce::PopupMenu::highlightedBackgroundColourId, accentTransient.withAlpha(0.3f));
     setColour(juce::PopupMenu::highlightedTextColourId, textBright);
+    setColour(juce::PopupMenu::headerTextColourId, textMuted);
+    setColour(juce::TooltipWindow::backgroundColourId, juce::Colour(0xff202736));
+    setColour(juce::TooltipWindow::textColourId, textBright);
+    setColour(juce::TooltipWindow::outlineColourId, borderCol);
+    setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a3242));
+    setColour(juce::AlertWindow::backgroundColourId, bgCard);
+    setColour(juce::AlertWindow::textColourId, textBright);
+    setColour(juce::AlertWindow::outlineColourId, borderCol);
 }
 
 void TransientLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
@@ -90,14 +98,14 @@ void TransientLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int
 
 void TransientLookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bool /*isButtonDown*/,
                                         int buttonX, int buttonY, int buttonW, int buttonH,
-                                        juce::ComboBox& /*box*/)
+                                        juce::ComboBox& box)
 {
     const auto bounds = juce::Rectangle<float>(0, 0, static_cast<float>(width), static_cast<float>(height)).reduced(1.0f);
 
     g.setColour(bgCardHeader);
     g.fillRoundedRectangle(bounds, 4.0f);
 
-    g.setColour(borderCol);
+    g.setColour(box.isMouseOver(true) && box.isEnabled() ? textMuted : borderCol);
     g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
 
     // Arrow indicator
@@ -113,9 +121,10 @@ void TransientLookAndFeel::drawComboBox(juce::Graphics& g, int width, int height
 }
 
 void TransientLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
-                                            bool /*shouldDrawButtonAsHighlighted*/, bool /*shouldDrawButtonAsDown*/)
+                                            bool shouldDrawButtonAsHighlighted, bool /*shouldDrawButtonAsDown*/)
 {
-    const auto bounds = button.getLocalBounds().toFloat();
+    const auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+    const juce::Colour offBack(shouldDrawButtonAsHighlighted ? 0xff232a38 : 0xff161922), offEdge(shouldDrawButtonAsHighlighted ? 0xff4a5670 : 0xff2a2f3e);
     const bool state = button.getToggleState();
     const bool isBypassToggle = button.getProperties().contains("isBypassToggle");
     const bool isSoloMute     = button.getProperties().contains("isSoloMute");
@@ -127,22 +136,22 @@ void TransientLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
 
     if (isSoloMute)
     {
-        g.setColour(state ? activeCol : juce::Colour(0xff161922));
+        g.setColour(state ? activeCol : offBack);
         g.fillRoundedRectangle(bounds, 4.0f);
 
         g.setColour(state ? activeCol.brighter(0.2f) : activeCol.withAlpha(0.4f));
         g.drawRoundedRectangle(bounds, 4.0f, state ? 1.5f : 1.0f);
 
-        g.setColour(state ? (activeCol == juce::Colour(0xffffdd00) ? juce::Colours::black : textBright) : activeCol.withAlpha(0.7f));
+        g.setColour(state ? (activeCol == juce::Colour(0xffe1ce51) ? juce::Colours::black : textBright) : activeCol.withAlpha(0.7f));
         g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         g.drawFittedText(button.getButtonText(), button.getLocalBounds(), juce::Justification::centred, 1);
     }
     else if (isSyncToggle)
     {
-        g.setColour(state ? activeCol.withAlpha(0.35f) : juce::Colour(0xff161922));
+        g.setColour(state ? activeCol.withAlpha(0.35f) : offBack);
         g.fillRoundedRectangle(bounds, 4.0f);
 
-        g.setColour(state ? activeCol : juce::Colour(0xff2a2f3e));
+        g.setColour(state ? activeCol : offEdge);
         g.drawRoundedRectangle(bounds, 4.0f, state ? 1.5f : 1.0f);
 
         g.setColour(state ? textBright : textMuted);
@@ -153,10 +162,10 @@ void TransientLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
     {
         const bool isActive = !state;
 
-        g.setColour(isActive ? activeCol.withAlpha(0.25f) : juce::Colour(0xff161922));
+        g.setColour(isActive ? activeCol.withAlpha(0.25f) : offBack);
         g.fillRoundedRectangle(bounds, 4.0f);
 
-        g.setColour(isActive ? activeCol : juce::Colour(0xff2a2f3e));
+        g.setColour(isActive ? activeCol : offEdge);
         g.drawRoundedRectangle(bounds, 4.0f, isActive ? 1.5f : 1.0f);
 
         g.setColour(isActive ? textBright : textMuted);
@@ -167,10 +176,10 @@ void TransientLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
     {
         const bool isActive = state;
 
-        g.setColour(isActive ? activeCol.withAlpha(0.35f) : juce::Colour(0xff161922));
+        g.setColour(isActive ? activeCol.withAlpha(0.35f) : offBack);
         g.fillRoundedRectangle(bounds, 4.0f);
 
-        g.setColour(isActive ? activeCol : juce::Colour(0xff2a2f3e));
+        g.setColour(isActive ? activeCol : offEdge);
         g.drawRoundedRectangle(bounds, 4.0f, isActive ? 1.5f : 1.0f);
 
         g.setColour(isActive ? textBright : textMuted);
@@ -201,24 +210,12 @@ void TransientLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button&
 
     if (isNav)
     {
-        juce::Colour activeCol = accentTransient;
-        if (button.getProperties().contains("accentColor"))
-            activeCol = juce::Colour::fromString(button.getProperties()["accentColor"].toString());
-
+        g.setColour(isActive ? juce::Colour(0xff232b3a) : juce::Colour(shouldDrawButtonAsHighlighted ? 0xff1b2130 : 0xff12161f));
+        g.fillRoundedRectangle(bounds.reduced(0.5f), 6.0f);
+        g.setColour(isActive ? accentTransient : borderCol);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 6.0f, 1.0f);
         if (isActive)
-        {
-            g.setColour(activeCol);
-            g.fillRoundedRectangle(bounds, 5.0f);
-            g.setColour(juce::Colours::white);
-            g.drawRoundedRectangle(bounds, 5.0f, 1.5f);
-        }
-        else
-        {
-            g.setColour(juce::Colour(0xff141822));
-            g.fillRoundedRectangle(bounds, 5.0f);
-            g.setColour(juce::Colour(0xff262c3d));
-            g.drawRoundedRectangle(bounds, 5.0f, 1.0f);
-        }
+            g.fillRoundedRectangle(bounds.withTop(bounds.getBottom() - 3.0f).reduced(10.0f, 0.0f), 1.5f);
         return;
     }
 
@@ -245,14 +242,56 @@ void TransientLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b
 
     if (isNav)
     {
-        g.setColour(isActive ? juce::Colour(0xff090b10) : textMuted);
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.setColour(isActive || shouldDrawButtonAsHighlighted ? textBright : textMuted);
+        g.setFont(juce::FontOptions(13.5f, juce::Font::bold));
         g.drawFittedText(button.getButtonText(), button.getLocalBounds(), juce::Justification::centred, 1);
         return;
     }
 
     juce::ignoreUnused(shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
-    g.setColour(isLit(button) ? juce::Colour(0xff090b10) : textBright.withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.5f));
+    g.setColour(isLit(button) ? juce::Colour(0xff090b10) : textBright.withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.35f));
     g.setFont(getTextButtonFont(button, button.getHeight()));
     g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(3, 0), juce::Justification::centred, 1, 0.7f);
+}
+
+juce::Font TransientLookAndFeel::getComboBoxFont(juce::ComboBox& box)
+{
+    return juce::Font(juce::FontOptions(juce::jmin(13.0f, static_cast<float>(box.getHeight()) * 0.6f)));
+}
+
+juce::Font TransientLookAndFeel::getTextButtonFont(juce::TextButton&, int buttonHeight)
+{
+    return juce::Font(juce::FontOptions(juce::jmin(12.5f, static_cast<float>(buttonHeight) * 0.55f), juce::Font::bold));
+}
+
+juce::Font TransientLookAndFeel::getPopupMenuFont()
+{
+    return juce::Font(juce::FontOptions(14.0f));
+}
+
+static juce::TextLayout layOutTooltip(const juce::String& text)
+{
+    juce::AttributedString words;
+    words.setJustification(juce::Justification::centredLeft);
+    words.append(text, juce::FontOptions(13.0f), TransientLookAndFeel::textBright);
+    juce::TextLayout layout;
+    layout.createLayoutWithBalancedLineLengths(words, 360.0f);
+    return layout;
+}
+
+juce::Rectangle<int> TransientLookAndFeel::getTooltipBounds(const juce::String& text, juce::Point<int> pos, juce::Rectangle<int> parentArea)
+{
+    const auto layout = layOutTooltip(text);
+    const int w = static_cast<int>(layout.getWidth() + 20.0f), h = static_cast<int>(layout.getHeight() + 12.0f);
+    return juce::Rectangle<int>(pos.x > parentArea.getCentreX() ? pos.x - (w + 12) : pos.x + 24,
+                                pos.y > parentArea.getCentreY() ? pos.y - (h + 6) : pos.y + 6, w, h).constrainedWithin(parentArea);
+}
+
+void TransientLookAndFeel::drawTooltip(juce::Graphics& g, const juce::String& text, int width, int height)
+{
+    const auto bounds = juce::Rectangle<int>(width, height).toFloat();
+    g.fillAll(juce::Colour(0xff202736)); // square: a tooltip cannot be see-through
+    g.setColour(juce::Colour(0xff4a5670));
+    g.drawRect(bounds, 1.0f);
+    layOutTooltip(text).draw(g, bounds.reduced(10.0f, 6.0f));
 }

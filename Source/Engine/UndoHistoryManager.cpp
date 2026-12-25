@@ -24,7 +24,7 @@ void UndoHistoryManager::reset(const juce::ValueTree& initialState)
         onHistoryChanged();
 }
 
-void UndoHistoryManager::pushState(const juce::ValueTree& state)
+void UndoHistoryManager::pushState(const juce::ValueTree& state, const juce::String& name)
 {
     if (isPerformingUndoRedo || !state.isValid())
         return;
@@ -34,6 +34,16 @@ void UndoHistoryManager::pushState(const juce::ValueTree& state)
     {
         if (history[currentIndex].isEquivalentTo(state))
             return;
+    }
+
+    const auto time = juce::Time::getMillisecondCounter();
+    const bool sameStep = name.isNotEmpty() && name == lastName && time - lastTime < 700 && currentIndex > 0 && currentIndex + 1 == static_cast<int>(history.size());
+    lastName = name;
+    lastTime = time;
+    if (sameStep)
+    {
+        history.back() = state.createCopy();
+        return;
     }
 
     // Truncate any redo steps
@@ -73,6 +83,7 @@ bool UndoHistoryManager::undo(MidiChainProcessor& chain)
         return false;
 
     isPerformingUndoRedo = true;
+    lastName = {};
     currentIndex--;
     chain.setState(history[currentIndex]);
     isPerformingUndoRedo = false;
@@ -89,6 +100,7 @@ bool UndoHistoryManager::redo(MidiChainProcessor& chain)
         return false;
 
     isPerformingUndoRedo = true;
+    lastName = {};
     currentIndex++;
     chain.setState(history[currentIndex]);
     isPerformingUndoRedo = false;

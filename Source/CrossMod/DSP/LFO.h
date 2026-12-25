@@ -121,6 +121,7 @@ public:
     }
 
     float getLastOutput() const { return lastOutput; }
+    float getPhase() const { return phase; }
 
     /** Length in quarter notes of an entry in ParameterFactory::getSyncRateChoices() */
     static float getSyncBeats(int index) noexcept

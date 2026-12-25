@@ -68,10 +68,13 @@ public:
     // Chain manipulation (thread-safe)
     int getNumBlocks();
     MidiBlock* getBlock(int index);
+    std::shared_ptr<MidiBlock> shareBlock(int index) const;
     void addBlock(const juce::String& typeId);
     void insertBlock(int index, const juce::String& typeId);
     void removeBlock(int index);
     void moveBlock(int fromIndex, int toIndex);
+    /** Adds a copy behind the block, with the same settings */
+    void duplicateBlock(int index);
     void clearAllBlocks();
     void randomizeAll();
     void randomizeRack(bool randomizeModules = true);
@@ -123,12 +126,16 @@ public:
     // UI Activity polling
     int getPendingActivityEvents(std::vector<MidiActivityEvent>& dest);
 
+    /** What the window shows as the name of the preset. It is saved with the project */
+    juce::String getPresetName() const { const std::lock_guard<std::recursive_mutex> lock(chainMutex); return presetName; }
+    void setPresetName(const juce::String& name) { const std::lock_guard<std::recursive_mutex> lock(chainMutex); presetName = name; }
+
     // Change listener callback for UI
     std::function<void()> onChainModified;
 
 private:
     mutable std::recursive_mutex chainMutex;
-    std::vector<std::unique_ptr<MidiBlock>> blocks;
+    std::vector<std::shared_ptr<MidiBlock>> blocks; // shared with the window, which may still draw one that has just gone
 
     MidiLearnManager midiLearnManager;
     ChainAutomation* automation = nullptr;
@@ -148,6 +155,7 @@ private:
     int lastSeed = 0;
     void seedBlocksForBar(const BlockContext& ctx);
 
+    juce::String presetName;
     ScaleProgression scaleProgression;
     ScaleProgression::PlaybackState lastPlaybackState;
 

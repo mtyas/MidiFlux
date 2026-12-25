@@ -1,45 +1,36 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <vector>
+#include "CrossModKnob.h"
+#include <array>
 
-enum class ScopeMode
-{
-    XMod = 0,
-    PreFx = 1,
-    PostFx = 2
-};
-
-class CrossModVisualizer : public juce::Component, public juce::Timer
+/** The scope in the middle. MODEL shows how the two oscillators bend each other: drag it sideways for 1 > 2 and up for 2 > 1.
+    DRY and WET show the sound before and after the effects, left against right */
+class CrossModVisualizer : public juce::Component, public juce::SettableTooltipClient, private cm::Moving
 {
 public:
-    CrossModVisualizer();
-    ~CrossModVisualizer() override;
+    CrossModVisualizer(CrossModProcessor&, CrossModKnob& depth1to2, CrossModKnob& depth2to1);
 
-    void paint(juce::Graphics& g) override;
-    void timerCallback() override;
-    void mouseDown(const juce::MouseEvent& e) override;
-
-    void setParams(float k1to2, float k2to1, float coarse1, float coarse2, float fine1, float fine2, float voiceXMod);
-    void setAudioWaveforms(const float* preFxDataL, const float* preFxDataR,
-                           const float* postFxDataL, const float* postFxDataR, int numSamples);
-
-    void setScopeMode(ScopeMode mode) { currentMode = mode; repaint(); }
-    ScopeMode getScopeMode() const { return currentMode; }
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
 
 private:
-    ScopeMode currentMode = ScopeMode::XMod;
+    enum Mode { model, dry, wet };
+    static constexpr int points = 256, tabHeight = 18;
 
-    float mod12 = 0.0f;
-    float mod21 = 0.0f;
-    float ratio = 1.0f;
-    float xVoiceMod = 0.0f;
-    float animPhase = 0.0f;
+    juce::Rectangle<int> getTab(int i) const;
+    void setMode(Mode);
+    void tick() override;
 
-    std::vector<float> preFxBufferL;
-    std::vector<float> preFxBufferR;
-    std::vector<float> postFxBufferL;
-    std::vector<float> postFxBufferR;
+    CrossModProcessor& processor;
+    CrossModKnob &knob12, &knob21;
+    Mode mode = model;
+    bool dragging = false, wasSounding = false;
+    juce::Point<float> last;
+    float depth12 = 0.0f, depth21 = 0.0f, between = 0.0f, ratio = 1.0f, phase = 0.0f;
+    std::array<float, points> left {}, right {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrossModVisualizer)
 };

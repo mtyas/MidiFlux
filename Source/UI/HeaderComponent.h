@@ -1,81 +1,67 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include "../Engine/MidiChainProcessor.h"
-#include "../Engine/PresetManager.h"
+#include "UiTools.h"
 #include "PresetBox.h"
+#include "../Engine/PresetManager.h"
 #include "../Engine/UndoHistoryManager.h"
 
 namespace MidiFlux
 {
 
-class HeaderComponent : public juce::Component, private juce::Timer
+/** Everything that concerns the whole plugin: undo, key, presets and the switches of the window */
+class HeaderComponent : public juce::Component, private Moving
 {
 public:
     HeaderComponent(MidiChainProcessor& chain, UndoHistoryManager& history);
-    ~HeaderComponent() override;
 
-    void paint(juce::Graphics& g) override;
+    void paint(juce::Graphics&) override;
     void resized() override;
 
-    void updateUndoRedoButtons();
-    void syncScaleBoxes();
+    std::function<void()> onUndo, onRedo, onPanic, onChanged;
+    std::function<void(juce::Component&)> onAddModule;
 
-    std::function<void()> onPanicTriggered;
-    std::function<void()> onStateChanged;
-    std::function<void()> onToggleKeyboard;
-    std::function<void()> onToggleScaleSequencer;
-    std::function<void()> onRackNeedsRefresh;
+    juce::TextButton timeline { "Timeline" }, keyboard { "Keys" };
 
 private:
-    /** Follows changes made by host automation and MIDI learn */
-    void timerCallback() override;
+    /** Boxes and buttons with MIDI learn on a right-click */
+    template <typename Base>
+    struct Learnable : Base
+    {
+        using Base::Base;
+        std::function<void()> onMenu;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() && onMenu) onMenu();
+            else Base::mouseDown(e);
+        }
+    };
 
-    MidiChainProcessor& chainProcessor;
-    UndoHistoryManager& undoHistory;
+    void tick() override;
+    void setUpButton(juce::Button&, const juce::String& title, const juce::String& help);
+    void listPresets();
+    void showPresetName();
+    void stepPreset(int by);
+    void choosePreset(int index);
+    int findPreset() const;
+    void showPresetMenu();
+    void askForName();
+    void savePresetFile();
+    void loadPresetFile();
+    void learnMenu(juce::Component& target, const juce::String& title, const juce::String& id);
 
-    juce::Label titleLabel{ "", "MIDIFLUX" };
-    juce::Label subtitleLabel{ "", "by mtyas" };
+    MidiChainProcessor& chain;
+    UndoHistoryManager& history;
 
-    // Undo / Redo
-    juce::TextButton undoBtn{ "UNDO" };
-    juce::TextButton redoBtn{ "REDO" };
-
-    // Keyboard Toggle
-    juce::TextButton kbdToggleBtn{ "KBD" };
-
-    // Global Scale
-    juce::Label scaleLabel{ "", "SCALE:" };
-    juce::ComboBox rootKeyBox;
-    juce::ComboBox scaleTypeBox;
-    juce::TextButton seqToggleBtn{ "SEQ" };
-
-    // Presets
-    juce::Label presetLabel{ "", "PRESET:" };
-    PresetBox presetBox { "MidiFlux" };
-    juce::TextButton prevPresetBtn{ "<" };
-    juce::TextButton nextPresetBtn{ ">" };
-
-    // File Save / Load
-    juce::TextButton savePresetBtn{ "SAVE" };
-    juce::TextButton loadPresetBtn{ "LOAD" };
-
-    // Global Action Buttons
-    juce::TextButton randomAllBtn{ "DICE" };
-    juce::TextButton lockBtn{ "LOCK" };
-    juce::TextButton mpeBtn{ "MPE" };
-    juce::TextButton bypassBtn{ "BYPASS" };
-    juce::TextButton panicBtn{ "PANIC" };
-
-    std::unique_ptr<juce::FileChooser> fileChooser;
-
-    void setupPresets();
-    void setupScales();
-    void refreshPresetList();
-    void showSavePresetMenu();
-    void promptSaveNewPreset();
-    void savePresetToFile();
-    void loadPresetFromFile();
+    IconButton undo { IconButton::Icon::Undo, "Undo", "Takes back the last change" }, redo { IconButton::Icon::Redo, "Redo", "Makes the change again" };
+    Learnable<juce::ComboBox> key, scale;
+    IconButton previous { IconButton::Icon::Left, "Previous preset", "Loads the preset before this one" }, next { IconButton::Icon::Right, "Next preset", "Loads the preset after this one" };
+    PresetBox presets { "MidiFlux" };
+    juce::TextButton file { "File" }, add { "+ Module" }, lock { "Lock" }, mpe { "MPE" }, panic { "Panic" };
+    juce::TextButton bypass { "Bypass" };
+    IconButton dice { IconButton::Icon::Dice, "Random rack", "Builds a new rack at random. Undo brings the old one back" };
+    juce::Array<int> dividers;
+    juce::String shownPreset { "?" }, learning;
+    std::unique_ptr<juce::FileChooser> chooser;
 };
 
 } // namespace MidiFlux

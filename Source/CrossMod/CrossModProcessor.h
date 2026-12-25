@@ -60,6 +60,8 @@ public:
 
     /** The drawn wave of an oscillator (0 or 1). Saved with projects and presets, and undoable */
     WaveFrames getDrawnWave(int oscillator) const;
+    /** Changes when the wave does */
+    juce::String getDrawnWaveText(int oscillator) const { return apvts.state.getProperty(getWaveProperty(oscillator)).toString(); }
     void setDrawnWave(int oscillator, const WaveFrames& wave);
     /** Hear a wave while it is being drawn, without storing it */
     void previewDrawnWave(int oscillator, const WaveFrames& wave);
@@ -70,6 +72,8 @@ public:
 
     void savePresetToFile(const juce::File& file);
     bool loadPresetFromFile(const juce::File& file);
+
+    std::atomic<int> editorWidth { 0 }; // of the window when it was last open; 0 is the standard size
 
 private:
     juce::UndoManager undoManager;

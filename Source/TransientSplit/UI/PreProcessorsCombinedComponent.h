@@ -1,125 +1,87 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <juce_audio_processors/juce_audio_processors.h>
 #include "TransientSplitPanelComponent.h"
 #include "FilterBankPanelComponent.h"
 #include "AdvancedPreProcessorsComponent.h"
 
+/** The six ways to take the sound apart. Each tab shows how loud its parts are, so you can see where the sound is */
 class PreProcessorsCombinedComponent : public juce::Component
 {
 public:
-    enum class SubTab
+    PreProcessorsCombinedComponent(omni::State& s, TransientSplitEngine& e)
     {
-        TransientSplitter = 0,
-        FilterBank3,
-        MidSide,
-        DynamicSplitter,
-        SpectralHarmonic,
-        PhaseSpatial
-    };
-
-    PreProcessorsCombinedComponent(juce::AudioProcessorValueTreeState& apvts, TransientSplitEngine& engineToUse)
-    {
-        // 1. Sub-Tab Selector Buttons
-        auto setupTab = [this](juce::TextButton& btn, const juce::String& text, SubTab tab, const juce::Colour& col)
-        {
-            btn.setButtonText(text);
-            btn.setClickingTogglesState(false);
-            btn.getProperties().set("accentColor", col.toString());
-            btn.onClick = [this, tab]() { setActiveSubTab(tab); };
-            addAndMakeVisible(btn);
-        };
-
-        setupTab(tabTransient, "1. TRANSIENT SPLIT", SubTab::TransientSplitter, TransientLookAndFeel::accentTransient);
-        setupTab(tabFilter,    "2. 3-BAND FILTER",   SubTab::FilterBank3,      juce::Colour(0xfff59e0b));
-        setupTab(tabMidSide,   "3. MID / SIDES",     SubTab::MidSide,          juce::Colour(0xff38bdf8));
-        setupTab(tabDynamic,   "4. DYNAMIC SPLIT",   SubTab::DynamicSplitter,  juce::Colour(0xfffbbf24));
-        setupTab(tabSpectral,  "5. SPECTRAL HARMONIC", SubTab::SpectralHarmonic, juce::Colour(0xffa855f7));
-        setupTab(tabSpatial,   "6. PHASE & SPATIAL", SubTab::PhaseSpatial,     juce::Colour(0xff10b981));
-
-        // 2. Sub-Panels
-        transPanel = std::make_unique<TransientSplitPanelComponent>(apvts, engineToUse);
-        addChildComponent(*transPanel);
-
-        filterPanel = std::make_unique<FilterBankPanelComponent>(apvts, engineToUse);
-        addChildComponent(*filterPanel);
-
-        midSidePanel = std::make_unique<MidSidePanelComponent>(apvts);
-        addChildComponent(*midSidePanel);
-
-        dynamicPanel = std::make_unique<DynamicSplitterPanelComponent>(apvts);
-        addChildComponent(*dynamicPanel);
-
-        spectralPanel = std::make_unique<SpectralHarmonicPanelComponent>(apvts);
-        addChildComponent(*spectralPanel);
-
-        spatialPanel = std::make_unique<PhaseSpatialPanelComponent>(apvts);
-        addChildComponent(*spatialPanel);
-
-        setActiveSubTab(SubTab::TransientSplitter);
+        add("Transient", { { 2, 0xff51c9e1 }, { 3, 0xffe1a751 } }, e, std::make_unique<TransientSplitPanelComponent>(s, e));
+        add("3-band filter", { { 4, 0xff51c9e1 }, { 5, 0xffe1a751 }, { 6, 0xffa77ae1 } }, e, std::make_unique<FilterBankPanelComponent>(s, e));
+        add("Mid / side", { { 7, 0xff71a2df }, { 8, 0xff7c85de }, { 9, 0xff5fd1a7 }, { 10, 0xffae7de0 } }, e, std::make_unique<MidSidePanelComponent>(s, e));
+        add("Dynamic", { { 11, 0xffdfbb5d }, { 12, 0xff71a2df } }, e, std::make_unique<DynamicSplitterPanelComponent>(s, e));
+        add("Harmonic", { { 13, 0xffa77ae1 }, { 14, 0xff94a3b8 } }, e, std::make_unique<SpectralHarmonicPanelComponent>(s, e));
+        add("Phase & spatial", { { 15, 0xff5fd1a7 }, { 16, 0xffdd77ac } }, e, std::make_unique<PhaseSpatialPanelComponent>(s, e));
+        show(0);
     }
 
-    ~PreProcessorsCombinedComponent() override = default;
-
-    void setActiveSubTab(SubTab tab)
+    void show(int page)
     {
-        currentTab = tab;
-
-        tabTransient.getProperties().set("isActiveTab", tab == SubTab::TransientSplitter);
-        tabFilter.getProperties().set("isActiveTab", tab == SubTab::FilterBank3);
-        tabMidSide.getProperties().set("isActiveTab", tab == SubTab::MidSide);
-        tabDynamic.getProperties().set("isActiveTab", tab == SubTab::DynamicSplitter);
-        tabSpectral.getProperties().set("isActiveTab", tab == SubTab::SpectralHarmonic);
-        tabSpatial.getProperties().set("isActiveTab", tab == SubTab::PhaseSpatial);
-
-        transPanel->setVisible(tab == SubTab::TransientSplitter);
-        filterPanel->setVisible(tab == SubTab::FilterBank3);
-        midSidePanel->setVisible(tab == SubTab::MidSide);
-        dynamicPanel->setVisible(tab == SubTab::DynamicSplitter);
-        spectralPanel->setVisible(tab == SubTab::SpectralHarmonic);
-        spatialPanel->setVisible(tab == SubTab::PhaseSpatial);
-
-        repaint();
-        resized();
+        for (int i = 0; i < tabs.size(); ++i)
+        {
+            tabs[i]->setToggleState(i == page, juce::dontSendNotification);
+            pages[i]->setVisible(i == page);
+        }
     }
 
     void resized() override
     {
-        auto bounds = getLocalBounds().reduced(6);
-
-        // Top Sub-Navigation Bar
-        auto navBar = bounds.removeFromTop(32);
-        const int tabW = navBar.getWidth() / 6;
-
-        tabTransient.setBounds(navBar.removeFromLeft(tabW).reduced(2, 2));
-        tabFilter.setBounds(navBar.removeFromLeft(tabW).reduced(2, 2));
-        tabMidSide.setBounds(navBar.removeFromLeft(tabW).reduced(2, 2));
-        tabDynamic.setBounds(navBar.removeFromLeft(tabW).reduced(2, 2));
-        tabSpectral.setBounds(navBar.removeFromLeft(tabW).reduced(2, 2));
-        tabSpatial.setBounds(navBar.reduced(2, 2));
-
-        bounds.removeFromTop(6); // Spacing
-
-        if (transPanel->isVisible())   transPanel->setBounds(bounds);
-        if (filterPanel->isVisible())  filterPanel->setBounds(bounds);
-        if (midSidePanel->isVisible()) midSidePanel->setBounds(bounds);
-        if (dynamicPanel->isVisible()) dynamicPanel->setBounds(bounds);
-        if (spectralPanel->isVisible()) spectralPanel->setBounds(bounds);
-        if (spatialPanel->isVisible()) spatialPanel->setBounds(bounds);
+        auto area = getLocalBounds();
+        auto bar = area.removeFromTop(38);
+        const int width = bar.getWidth() / tabs.size();
+        for (auto* t : tabs)
+            t->setBounds(bar.removeFromLeft(width).reduced(2, 0));
+        area.removeFromTop(6);
+        for (auto* p : pages)
+            p->setBounds(area);
     }
 
 private:
-    SubTab currentTab = SubTab::TransientSplitter;
+    using Part = std::pair<int, juce::uint32>;
 
-    juce::TextButton tabTransient, tabFilter, tabMidSide, tabDynamic, tabSpectral, tabSpatial;
+    class Tab : public juce::Button, private omni::Moving
+    {
+    public:
+        Tab(const juce::String& name, std::vector<Part> p, TransientSplitEngine& e) : juce::Button(name), parts(std::move(p)), engine(e) {}
 
-    std::unique_ptr<TransientSplitPanelComponent> transPanel;
-    std::unique_ptr<FilterBankPanelComponent> filterPanel;
-    std::unique_ptr<MidSidePanelComponent> midSidePanel;
-    std::unique_ptr<DynamicSplitterPanelComponent> dynamicPanel;
-    std::unique_ptr<SpectralHarmonicPanelComponent> spectralPanel;
-    std::unique_ptr<PhaseSpatialPanelComponent> spatialPanel;
+        void paintButton(juce::Graphics& g, bool over, bool) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced(0.5f);
+            const bool on = getToggleState();
+            g.setColour(on ? juce::Colour(0xff232b3a) : juce::Colour(over ? 0xff1b2130 : 0xff12161f));
+            g.fillRoundedRectangle(r, 6.0f);
+            g.setColour(on ? TransientLookAndFeel::accentTransient : TransientLookAndFeel::borderCol);
+            g.drawRoundedRectangle(r, 6.0f, on ? 1.6f : 1.0f);
+            auto area = r.reduced(12.0f, 0.0f);
+            auto meters = area.removeFromRight(56.0f).withSizeKeepingCentre(56.0f, static_cast<float>(parts.size()) * 6.0f);
+            for (const auto& [split, colour] : parts)
+                omni::meter(g, meters.removeFromTop(6.0f).withTrimmedBottom(2.0f), engine.getDisplay().getSplitLevel(split), juce::Colour(colour));
+            g.setColour(on || over ? TransientLookAndFeel::textBright : TransientLookAndFeel::textMuted);
+            g.setFont(omni::bold(13.0f));
+            g.drawFittedText(getName(), area.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        }
+
+    private:
+        void tick() override { if (isShowing()) repaint(); }
+        std::vector<Part> parts;
+        TransientSplitEngine& engine;
+    };
+
+    void add(const juce::String& name, std::vector<Part> parts, TransientSplitEngine& e, std::unique_ptr<juce::Component> page)
+    {
+        const int index = tabs.size();
+        auto* tab = tabs.add(new Tab(name, std::move(parts), e));
+        tab->onClick = [this, index] { show(index); };
+        addAndMakeVisible(tab);
+        addChildComponent(pages.add(std::move(page)));
+    }
+
+    juce::OwnedArray<Tab> tabs;
+    juce::OwnedArray<juce::Component> pages;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PreProcessorsCombinedComponent)
 };

@@ -82,51 +82,67 @@ void PresetManager::loadPreset(int index)
     const auto& item = presetList[index];
 
     if (item.isFactory)
+        loadFactoryPreset(item);
+    else
+        loadPresetFromFile(item.userFile);
+    apvts.state.setProperty("presetName", item.name, nullptr);
+}
+
+void PresetManager::loadFactoryPreset(const PresetItem& item)
+{
+    const auto set = [this](const juce::String& id, float value)
     {
-        // Reset all 8 slots across both chains to clean default state first
+        if (auto* p = apvts.getParameter(id))
+            p->setValueNotifyingHost(p->convertTo0to1(value));
+        else
+            jassertfalse; // a preset names a parameter that does not exist
+    };
+
+    // Start clean, but leave alone how the plugin is connected to the DAW and how it is monitored
+    const juce::StringArray kept { IDs::outputRoutingMode.getParamID(), IDs::listen.getParamID(), IDs::loudnessMatch.getParamID(),
+                                   IDs::difference.getParamID(), IDs::hqDistortion.getParamID(), IDs::splitSidechain.getParamID() };
+    for (auto* p : apvts.processor.getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p); ranged != nullptr && !kept.contains(ranged->getParameterID()))
+            ranged->setValueNotifyingHost(ranged->getDefaultValue());
+
+    static const std::map<juce::String, juce::ParameterID> names {
+        { "splitAttack", IDs::splitAttack }, { "splitRelease", IDs::splitRelease }, { "splitSensitivity", IDs::splitSensitivity },
+        { "splitThreshold", IDs::splitThreshold }, { "splitMode", IDs::splitMode }, { "transientGain", IDs::transientGain },
+        { "sustainGain", IDs::sustainGain }, { "masterBalance", IDs::masterBalance }, { "masterDryWet", IDs::masterDryWet },
+        { "masterGain", IDs::masterGain }, { "masterLimiter", IDs::masterLimiter } };
+    for (const auto& [id, value] : item.paramValues)
+    {
+        const auto named = names.find(id);
+        set(named != names.end() ? named->second.getParamID() : id, value);
+    }
+
+    // The presets only say which effects they use: Attack goes through slots 1 to 4 and Body through 5 to 8, one after the other.
+    // A part without effects still needs one empty slot to reach the output
+    const auto connect = [&](const juce::String& prefix, int firstSlot, float split)
+    {
+        std::vector<int> used;
+        for (int i = 0; i < 4; ++i)
+            if (item.paramValues.count(prefix + juce::String(i) + "_type") > 0)
+                used.push_back(i);
+        if (used.empty())
+            used.push_back(0);
         for (int i = 0; i < 4; ++i)
         {
-            const float tBypassVal = (i > 0) ? 1.0f : 0.0f; // Slot 1 is ON (0.0), Slots 2..4 are OFF (1.0)
-            if (auto* p = apvts.getParameter(IDs::getTransSlotSrc(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // Stereo In
-            if (auto* p = apvts.getParameter(IDs::getTransSlotType(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // Bypass
-            if (auto* p = apvts.getParameter(IDs::getTransSlotBypass(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(tBypassVal));
-            if (auto* p = apvts.getParameter(IDs::getTransSlotInGain(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // 0.0 dB
-            if (auto* p = apvts.getParameter(IDs::getTransSlotOutGain(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // 0.0 dB
-            if (auto* p = apvts.getParameter(IDs::getTransSlotDest(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // Main Out
-
-            if (auto* p = apvts.getParameter(IDs::getSustSlotSrc(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // Stereo In
-            if (auto* p = apvts.getParameter(IDs::getSustSlotType(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // Bypass
-            if (auto* p = apvts.getParameter(IDs::getSustSlotBypass(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(1.0f)); // Slots 5..8 OFF (1.0)
-            if (auto* p = apvts.getParameter(IDs::getSustSlotInGain(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // 0.0 dB
-            if (auto* p = apvts.getParameter(IDs::getSustSlotOutGain(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // 0.0 dB
-            if (auto* p = apvts.getParameter(IDs::getSustSlotDest(i).getParamID()))
-                p->setValueNotifyingHost(p->convertTo0to1(0.0f)); // Main Out
+            const auto place = std::find(used.begin(), used.end(), i);
+            const auto slot = prefix + juce::String(i);
+            const bool on = place != used.end();
+            set(slot + "_bypass", on ? 0.0f : 1.0f);
+            set(slot + "_src", !on ? 0.0f : place == used.begin() ? split : static_cast<float>(17 + firstSlot + *std::prev(place)));
+            set(slot + "_dest", on && std::next(place) == used.end() ? 1.0f : 0.0f);
         }
+    };
+    connect("transSlot", 0, 2.0f);
+    connect("sustSlot", 4, 3.0f);
+}
 
-        for (const auto& [id, val] : item.paramValues)
-        {
-            if (auto* param = apvts.getParameter(id))
-            {
-                const float normVal = param->convertTo0to1(val);
-                param->setValueNotifyingHost(normVal);
-            }
-        }
-    }
-    else
-    {
-        loadPresetFromFile(item.userFile);
-    }
+juce::String PresetManager::getCurrentPresetName() const
+{
+    return apvts.state.getProperty("presetName").toString();
 }
 
 bool PresetManager::saveCurrentPresetAs(const juce::String& presetName, const juce::String& category)
@@ -148,7 +164,10 @@ bool PresetManager::saveCurrentPresetAs(const juce::String& presetName, const ju
         root->addChildElement(stateXml.release());
         const bool ok = root->writeTo(file);
         if (ok)
+        {
+            apvts.state.setProperty("presetName", presetName.trim(), nullptr);
             refreshPresetList();
+        }
         return ok;
     }
 
@@ -234,6 +253,7 @@ bool PresetManager::loadPresetFromFile(const juce::File& file)
         auto state = juce::ValueTree::fromXml(*paramsElement);
         SavedState::upgrade(state);
         SavedState::fillMissing(state, apvts);
+        state.setProperty("presetName", file.getFileNameWithoutExtension(), nullptr);
         apvts.replaceState(state);
         return true;
     }

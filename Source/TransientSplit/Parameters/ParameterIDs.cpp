@@ -1,5 +1,37 @@
 #include "ParameterIDs.h"
 
+namespace
+{
+/** A number that is written with as many places as its steps have, and never as "-0.0" */
+class FloatParameter : public juce::AudioParameterFloat
+{
+public:
+    FloatParameter(const juce::ParameterID& id, const juce::String& name, juce::NormalisableRange<float> range, float usual, juce::AudioParameterFloatAttributes attributes = {})
+        : AudioParameterFloat(id, name, range, usual, attributes.getStringFromValueFunction() ? attributes : attributes.withStringFromValueFunction(write(range.interval)))
+    {
+    }
+    FloatParameter(const juce::ParameterID& id, const juce::String& name, float lowest, float highest, float usual)
+        : FloatParameter(id, name, { lowest, highest, 0.01f }, usual)
+    {
+    }
+
+private:
+    static std::function<juce::String(float, int)> write(float step)
+    {
+        int places = 0;
+        for (float s = step; places < 4 && std::abs(s - std::round(s)) > 0.001f; s *= 10.0f)
+            ++places;
+        return [places](float value, int length)
+        {
+            auto text = places == 0 ? juce::String(juce::roundToInt(value)) : juce::String(value, places);
+            if (!text.containsAnyOf("123456789"))
+                text = text.trimCharactersAtStart("-");
+            return length > 0 ? text.substring(0, length) : text;
+        };
+    }
+};
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
@@ -150,21 +182,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         });
 
     // 1. Pre-Processors: Transient Splitter
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::transientAttack, "Attack Time",
         juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f, 0.4f), 15.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::transientRelease, "Release Time",
         juce::NormalisableRange<float>(10.0f, 500.0f, 0.1f, 0.4f), 80.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::transientSensitivity, "Sensitivity",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::transientThreshold, "Detection Threshold",
         juce::NormalisableRange<float>(-60.0f, 0.0f, 0.1f), -24.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
@@ -173,26 +205,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         IDs::detectionMode, "Detection Mode",
         juce::StringArray { "Fast / Sharp", "Smooth / RMS", "Hybrid Dual-Band" }, 0));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::lookahead, "Lookahead",
         juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::transientGain, "Dry Transient Level",
         juce::NormalisableRange<float>(-60.0f, 6.0f, 0.1f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::sustainGain, "Dry Sustain Level",
         juce::NormalisableRange<float>(-60.0f, 6.0f, 0.1f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::transientPan, "Transient Pan",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f, panAttributes));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::sustainPan, "Sustain Pan",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f, panAttributes));
 
@@ -230,21 +262,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
 
         juce::NormalisableRange<float> freqRange(20.0f, 20000.0f, 1.0f);
         freqRange.setSkewForCentre(1000.0f);
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getFilterFreq(b), bPrefix + "Frequency", freqRange, defaultFreqs[b],
             juce::AudioParameterFloatAttributes().withLabel("Hz")));
 
         juce::NormalisableRange<float> qRange(0.1f, 10.0f, 0.01f);
         qRange.setSkewForCentre(1.0f);
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getFilterQ(b), bPrefix + "Q / Reso", qRange, defaultQs[b]));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getFilterGain(b), bPrefix + "Gain",
             juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f,
             juce::AudioParameterFloatAttributes().withLabel("dB")));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getFilterDrive(b), bPrefix + "Drive",
             juce::NormalisableRange<float>(1.0f, 4.0f, 0.01f), 1.0f));
 
@@ -264,54 +296,54 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         juce::StringArray { "Transient", "3-Band Filter", "Mid / Side", "Dynamic", "Spectral", "Spatial" }, 0));
 
     // 2c. Pre-Processors: Mid/Side & Stereo
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::midSideWidth, "M/S Stereo Width", juce::NormalisableRange<float>(0.0f, 2.0f, 0.01f), 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::midSideBalance, "L/R Balance", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
 
     // 2d. Pre-Processors: Dynamic Splitter
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::dynSplitThreshold, "Dyn Threshold", juce::NormalisableRange<float>(-60.0f, 0.0f, 0.1f), -20.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::dynSplitAttack, "Dyn Attack", juce::NormalisableRange<float>(0.5f, 300.0f, 0.1f, 0.4f), 10.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::dynSplitRelease, "Dyn Release", juce::NormalisableRange<float>(5.0f, 1500.0f, 0.1f, 0.4f), 100.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::dynSplitKnee, "Dyn Knee", juce::NormalisableRange<float>(0.1f, 24.0f, 0.1f), 6.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
 
     // 2e. Pre-Processors: Spectral & Harmonic Decomposition
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::spectralHarmonicSens, "Harmonic Sensitivity", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::spectralFocus, "Spectral Focus", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::spectralSmoothing, "Spectral Smoothing", juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 10.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
 
     // 2f. Pre-Processors: Phase & Spatial Splitting
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::phaseSpatialThresh, "Spatial Threshold", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::phaseSpatialWindow, "Spatial Window", juce::NormalisableRange<float>(2.0f, 80.0f, 0.1f), 20.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::phaseSpatialSpread, "Spatial Spread", juce::NormalisableRange<float>(0.5f, 2.0f, 0.01f), 1.0f));
 
     // 3. Master Controls
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::masterBalance, "Split Balance",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::masterDryWet, "Dry / Wet",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 1.0f,
         juce::AudioParameterFloatAttributes().withLabel("%")));
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+    params.push_back(std::make_unique<FloatParameter>(
         IDs::masterGain, "Output Level",
         juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
@@ -351,30 +383,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         params.push_back(std::make_unique<juce::AudioParameterBool>(
             IDs::getTransSlotBypass(i), prefix + "Bypass", defaultBypass));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotP1(i), prefix + "Param 1", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotP2(i), prefix + "Param 2", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotP3(i), prefix + "Param 3", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotP4(i), prefix + "Param 4", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotP5(i), prefix + "Param 5", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotMix(i), prefix + "Mix", 0.0f, 1.0f, 1.0f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotInGain(i), prefix + "In Level",
             juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), 0.0f,
             juce::AudioParameterFloatAttributes().withLabel("dB")));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getTransSlotOutGain(i), prefix + "Out Level",
             juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), 0.0f,
             juce::AudioParameterFloatAttributes().withLabel("dB")));
@@ -397,30 +429,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         params.push_back(std::make_unique<juce::AudioParameterBool>(
             IDs::getSustSlotBypass(i), prefix + "Bypass", false));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotP1(i), prefix + "Param 1", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotP2(i), prefix + "Param 2", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotP3(i), prefix + "Param 3", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotP4(i), prefix + "Param 4", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotP5(i), prefix + "Param 5", 0.0f, 1.0f, 0.5f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotMix(i), prefix + "Mix", 0.0f, 1.0f, 1.0f));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotInGain(i), prefix + "In Level",
             juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), 0.0f,
             juce::AudioParameterFloatAttributes().withLabel("dB")));
 
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getSustSlotOutGain(i), prefix + "Out Level",
             juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f), 0.0f,
             juce::AudioParameterFloatAttributes().withLabel("dB")));
@@ -435,12 +467,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
                            const juce::ParameterID& smoothId, const juce::String& name)
     {
         params.push_back(std::make_unique<juce::AudioParameterChoice>(waveId, name + " Waveform", lfoWaveChoices, 0));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             rateId, name + " Rate", juce::NormalisableRange<float>(0.01f, 50.0f, 0.01f, 0.35f), 1.0f,
             juce::AudioParameterFloatAttributes().withLabel("Hz")));
         params.push_back(std::make_unique<juce::AudioParameterBool>(syncId, name + " Sync", false));
         params.push_back(std::make_unique<juce::AudioParameterChoice>(subdivId, name + " Division", lfoSubdivChoices, 3));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(smoothId, name + " Smooth", 0.0f, 1.0f, 0.0f));
+        params.push_back(std::make_unique<FloatParameter>(smoothId, name + " Smooth", 0.0f, 1.0f, 0.0f));
     };
 
     registerLfo(IDs::lfo1Wave, IDs::lfo1Rate, IDs::lfo1Sync, IDs::lfo1Subdiv, IDs::lfo1Smooth, "LFO 1");
@@ -453,13 +485,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
                            const juce::String& name)
     {
         params.push_back(std::make_unique<juce::AudioParameterChoice>(srcId, name + " Source", envSourceChoices, 0));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             attId, name + " Attack", juce::NormalisableRange<float>(1.0f, 500.0f, 0.1f, 0.35f), 20.0f,
             juce::AudioParameterFloatAttributes().withLabel("ms")));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             relId, name + " Release", juce::NormalisableRange<float>(5.0f, 2000.0f, 0.1f, 0.35f), 100.0f,
             juce::AudioParameterFloatAttributes().withLabel("ms")));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             gainId, name + " Gain", juce::NormalisableRange<float>(0.1f, 10.0f, 0.01f, 0.5f), 1.0f));
     };
 
@@ -473,34 +505,34 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
                              const juce::ParameterID& rateId, const juce::ParameterID& glideId,
                              const juce::String& name)
     {
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(probId, name + " Probability", 0.0f, 1.0f, 0.5f));
+        params.push_back(std::make_unique<FloatParameter>(probId, name + " Probability", 0.0f, 1.0f, 0.5f));
         params.push_back(std::make_unique<juce::AudioParameterChoice>(
             lenId, name + " Length", juce::StringArray { "4", "8", "16", "32" }, 2));
         params.push_back(std::make_unique<juce::AudioParameterBool>(syncId, name + " Sync", false));
         params.push_back(std::make_unique<juce::AudioParameterChoice>(subdivId, name + " Division", lfoSubdivChoices, 3));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             rateId, name + " Free Rate", juce::NormalisableRange<float>(0.1f, 50.0f, 0.1f, 0.4f), 4.0f,
             juce::AudioParameterFloatAttributes().withLabel("Hz")));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(glideId, name + " Glide", 0.0f, 0.99f, 0.0f));
+        params.push_back(std::make_unique<FloatParameter>(glideId, name + " Glide", 0.0f, 0.99f, 0.0f));
     };
 
     registerTuring(IDs::turing1Prob, IDs::turing1Length, IDs::turing1Sync, IDs::turing1Subdiv, IDs::turing1Rate, IDs::turing1Glide, "Turing 1");
     registerTuring(IDs::turing2Prob, IDs::turing2Length, IDs::turing2Sync, IDs::turing2Subdiv, IDs::turing2Rate, IDs::turing2Glide, "Turing 2");
 
     // 9. 4 Macros
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(IDs::macro1, "Macro 1", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(IDs::macro2, "Macro 2", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(IDs::macro3, "Macro 3", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(IDs::macro4, "Macro 4", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<FloatParameter>(IDs::macro1, "Macro 1", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<FloatParameter>(IDs::macro2, "Macro 2", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<FloatParameter>(IDs::macro3, "Macro 3", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<FloatParameter>(IDs::macro4, "Macro 4", 0.0f, 1.0f, 0.0f));
 
     // 10. 2 Loopable XY Pads
     auto registerXY = [&](const juce::ParameterID& xId, const juce::ParameterID& yId,
                          const juce::ParameterID& spdId, const juce::ParameterID& recId,
                          const juce::ParameterID& playId, const juce::String& name)
     {
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(xId, name + " X", -1.0f, 1.0f, 0.0f));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(yId, name + " Y", -1.0f, 1.0f, 0.0f));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(xId, name + " X", -1.0f, 1.0f, 0.0f));
+        params.push_back(std::make_unique<FloatParameter>(yId, name + " Y", -1.0f, 1.0f, 0.0f));
+        params.push_back(std::make_unique<FloatParameter>(
             spdId, name + " Speed", juce::NormalisableRange<float>(0.1f, 8.0f, 0.01f, 0.5f), 1.0f,
             juce::AudioParameterFloatAttributes().withLabel("x")));
         params.push_back(std::make_unique<juce::AudioParameterBool>(recId, name + " Record", false));
@@ -516,7 +548,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
         const juce::String prefix = "Mod Slot " + juce::String(i + 1) + " ";
         params.push_back(std::make_unique<juce::AudioParameterChoice>(IDs::getModSlotSource(i), prefix + "Source", modSourceChoices, 0));
         params.push_back(std::make_unique<juce::AudioParameterChoice>(IDs::getModSlotDest(i), prefix + "Destination", modDestChoices, 0));
-        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        params.push_back(std::make_unique<FloatParameter>(
             IDs::getModSlotDepth(i), prefix + "Amount",
             juce::NormalisableRange<float>(-1.0f, 1.0f, 0.0001f), 0.0f));
     }

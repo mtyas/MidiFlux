@@ -1,211 +1,121 @@
 #include "FxSectionComponent.h"
 
-FxSectionComponent::FxSectionComponent(juce::AudioProcessorValueTreeState& apvts, MidiLearnManager& mlm)
-    : apvtsRef(apvts),
-      midiLearnRef(mlm)
+using namespace cm;
+
+FxSectionComponent::FxSectionComponent(CrossModProcessor& p) : processor(p)
 {
-    // Routing Order
-    orderLabel.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    orderLabel.setColour(juce::Label::textColourId, juce::Colour(0xffe5a823));
-    addAndMakeVisible(orderLabel);
+    auto& s = p.getAPVTS();
+    order.attach(s, CrossModIDs::fxRoutingOrder, "The order of the effects. They are shown in this order");
+    addAndMakeVisible(order);
 
-    auto orderChoices = ParameterFactory::getFxOrderChoices();
-    for (int i = 0; i < orderChoices.size(); ++i)
-        orderBox.addItem(orderChoices[i], i + 1);
-    addAndMakeVisible(orderBox);
-    orderAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-        apvts, CrossModIDs::fxRoutingOrder.getParamID(), orderBox);
+    modulation.type.attach(s, CrossModIDs::modFxType, "Kind of modulation effect");
+    modulation.knobs[0].init(modulation, p, CrossModIDs::modFxRate, "RATE", "How fast it moves");
+    modulation.knobs[1].init(modulation, p, CrossModIDs::modFxDepth, "DEPTH", "How far it moves");
+    modulation.knobs[2].init(modulation, p, CrossModIDs::modFxFeedback, "FEEDBACK", "How much goes round again. The ensemble has none");
+    modulation.knobs[3].init(modulation, p, CrossModIDs::modFxMix, "AMOUNT", "How much of the effect is heard. 0% switches it off");
 
-    // 1. Modulation FX Controls
-    auto modTypes = ParameterFactory::getModFxTypeChoices();
-    for (int i = 0; i < modTypes.size(); ++i)
-        modTypeBox.addItem(modTypes[i], i + 1);
-    addAndMakeVisible(modTypeBox);
-    modTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-        apvts, CrossModIDs::modFxType.getParamID(), modTypeBox);
+    delay.type.attach(s, CrossModIDs::delayFxType, "Kind of delay");
+    delay.sync.attach(s, CrossModIDs::delayFxSync, "Set the time in notes, at the tempo of the DAW");
+    delay.addAndMakeVisible(delay.sync);
+    delay.knobs[0].init(delay, p, CrossModIDs::delayFxTime, "TIME", "Time between the repeats, 1.8 seconds at most");
+    delay.knobs[1].init(delay, p, CrossModIDs::delayFxFeedback, "FEEDBACK", "How many repeats");
+    delay.knobs[2].init(delay, p, CrossModIDs::delayFxTone, "TONE", "How bright the repeats are");
+    delay.knobs[3].init(delay, p, CrossModIDs::delayFxMix, "AMOUNT", "How much of the delay is heard. 0% switches it off");
 
-    modRateKnob.init(*this, apvts, mlm, CrossModIDs::modFxRate, "RATE", VintageLookAndFeel::Cyan, " Hz");
-    modDepthKnob.init(*this, apvts, mlm, CrossModIDs::modFxDepth, "DEPTH", VintageLookAndFeel::Cyan, "");
-    modFeedbackKnob.init(*this, apvts, mlm, CrossModIDs::modFxFeedback, "FEEDBACK", VintageLookAndFeel::Cyan, "");
-    modMixKnob.init(*this, apvts, mlm, CrossModIDs::modFxMix, "MOD AMOUNT", VintageLookAndFeel::Cyan, "");
+    reverb.type.attach(s, CrossModIDs::reverbFxType, "Kind of reverb");
+    reverb.knobs[0].init(reverb, p, CrossModIDs::reverbFxDecay, "DECAY", "How long it rings");
+    reverb.knobs[1].init(reverb, p, CrossModIDs::reverbFxDamping, "DAMPING", "How fast the high notes of the reverb fade");
+    reverb.knobs[2].init(reverb, p, CrossModIDs::reverbFxTone, "TONE", "How bright the reverb is");
+    reverb.knobs[3].init(reverb, p, CrossModIDs::reverbFxMix, "AMOUNT", "How much of the reverb is heard. 0% switches it off");
 
-    // 2. Delay FX Controls
-    auto delayTypes = ParameterFactory::getDelayFxTypeChoices();
-    for (int i = 0; i < delayTypes.size(); ++i)
-        delayTypeBox.addItem(delayTypes[i], i + 1);
-    addAndMakeVisible(delayTypeBox);
-    delayTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-        apvts, CrossModIDs::delayFxType.getParamID(), delayTypeBox);
+    for (auto* e : { &modulation, &delay, &reverb })
+    {
+        e->addAndMakeVisible(e->type);
+        addAndMakeVisible(e);
+    }
+    attachDelayTime();
+}
 
-    addAndMakeVisible(delaySyncBtn);
-    delaySyncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        apvts, CrossModIDs::delayFxSync.getParamID(), delaySyncBtn);
-    delaySyncBtn.onClick = [this]() {
-        updateDelayTimeAttachment(delaySyncBtn.getToggleState());
-    };
+void FxSectionComponent::attachDelayTime()
+{
+    synced = isOn(processor.getAPVTS(), CrossModIDs::delayFxSync);
+    delay.knobs[0].attach(synced ? CrossModIDs::delayFxSyncRate : CrossModIDs::delayFxTime);
+}
 
-    delayTimeKnob.init(*this, apvts, mlm, CrossModIDs::delayFxTime, "TIME", VintageLookAndFeel::Amber, " s");
-    delayFeedbackKnob.init(*this, apvts, mlm, CrossModIDs::delayFxFeedback, "FEEDBACK", VintageLookAndFeel::Amber, "");
-    delayToneKnob.init(*this, apvts, mlm, CrossModIDs::delayFxTone, "TONE", VintageLookAndFeel::Amber, "");
-    delayMixKnob.init(*this, apvts, mlm, CrossModIDs::delayFxMix, "DELAY AMOUNT", VintageLookAndFeel::Amber, "");
+void FxSectionComponent::Effect::paint(juce::Graphics& g)
+{
+    card(g, getLocalBounds(), title, on ? 1.0f : 0.5f);
+}
 
-    bool initialSync = apvts.getRawParameterValue(CrossModIDs::delayFxSync.getParamID())->load() > 0.5f;
-    lastDelaySynced = initialSync;
-    updateDelayTimeAttachment(initialSync);
-
-    // 3. Reverb FX Controls
-    auto reverbTypes = ParameterFactory::getReverbFxTypeChoices();
-    for (int i = 0; i < reverbTypes.size(); ++i)
-        reverbTypeBox.addItem(reverbTypes[i], i + 1);
-    addAndMakeVisible(reverbTypeBox);
-    reverbTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-        apvts, CrossModIDs::reverbFxType.getParamID(), reverbTypeBox);
-
-    reverbDecayKnob.init(*this, apvts, mlm, CrossModIDs::reverbFxDecay, "DECAY", VintageLookAndFeel::Emerald, " s");
-    reverbDampingKnob.init(*this, apvts, mlm, CrossModIDs::reverbFxDamping, "DAMPING", VintageLookAndFeel::Emerald, "");
-    reverbToneKnob.init(*this, apvts, mlm, CrossModIDs::reverbFxTone, "TONE", VintageLookAndFeel::Emerald, "");
-    reverbMixKnob.init(*this, apvts, mlm, CrossModIDs::reverbFxMix, "REVERB AMOUNT", VintageLookAndFeel::Emerald, "");
+void FxSectionComponent::Effect::resized()
+{
+    auto r = getLocalBounds().reduced(8, 0);
+    auto top = r.removeFromTop(28);
+    type.setBounds(top.removeFromRight(118).withSizeKeepingCentre(118, 20));
+    top.removeFromRight(10);
+    sync.setBounds(top.removeFromRight(60));
+    r.removeFromBottom(4);
+    const int w = r.getWidth() / 4;
+    for (auto& knob : knobs)
+    {
+        knob.setLargest(60.0f);
+        knob.setBounds(r.removeFromLeft(w));
+    }
 }
 
 void FxSectionComponent::paint(juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
-
-    // Recessed background
-    g.setColour(juce::Colour(0xff16181d));
-    g.fillRoundedRectangle(bounds, 5.0f);
-
-    g.setColour(juce::Colour(0xff353b45));
-    g.drawRoundedRectangle(bounds, 5.0f, 1.0f);
-
-    // Title bar
-    g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-    g.setColour(juce::Colour(0xffe5a823));
-    g.drawText("STUDIO MULTI-EFFECTS PROCESSOR", 14, 6, 240, 18, juce::Justification::centredLeft);
-
-    // 3 Module cards
-    auto contentArea = bounds.reduced(10.0f, 6.0f);
-    contentArea.removeFromTop(24.0f);
-
-    float cardW = (contentArea.getWidth() - 16.0f) / 3.0f;
-    float cardH = contentArea.getHeight();
-
-    auto drawModuleCard = [&g](float x, float y, float w, float h, const juce::String& title, juce::Colour accent) {
-        auto r = juce::Rectangle<float>(x, y, w, h);
-        g.setColour(juce::Colour(0xff1f2228));
-        g.fillRoundedRectangle(r, 4.0f);
-        g.setColour(juce::Colour(0xff303640));
-        g.drawRoundedRectangle(r, 4.0f, 1.0f);
-
-        // Header tab
-        g.setColour(accent.withAlpha(0.25f));
-        g.fillRoundedRectangle(r.getX(), r.getY(), r.getWidth(), 18.0f, 4.0f);
-        g.fillRect(r.getX(), r.getY() + 12.0f, r.getWidth(), 6.0f);
-
-        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-        g.setColour(accent);
-        g.drawText(title, (int)r.getX() + 8, (int)r.getY() + 2, (int)r.getWidth() - 16, 14, juce::Justification::centredLeft);
-    };
-
-    drawModuleCard(contentArea.getX(), contentArea.getY(), cardW, cardH, "MODULATION (CHORUS / FLANGER / PHASER / ENSEMBLE)", juce::Colour(0xff29b6f6));
-    drawModuleCard(contentArea.getX() + cardW + 8.0f, contentArea.getY(), cardW, cardH, "DELAY (TAPE / BBD / DIGITAL / PING-PONG)", juce::Colour(0xfff39c12));
-    drawModuleCard(contentArea.getX() + (cardW + 8.0f) * 2.0f, contentArea.getY(), cardW, cardH, "REVERB (PLATE / ROOM / HALL)", juce::Colour(0xff2ecc71));
+    g.setColour(Col::text);
+    g.setFont(Look::bold(12.0f));
+    g.drawText("EFFECTS", 10, 0, 100, 28, juce::Justification::centredLeft);
+    g.setColour(Col::muted);
+    g.setFont(Look::plain(11.0f));
+    g.drawFittedText("The sound runs from left to right in this order:", 10, 28, 112, 44, juce::Justification::topLeft, 3);
+    g.setColour(Col::muted);
+    for (auto* e : { &modulation, &delay, &reverb })
+    {
+        const float x = (float) e->getX() - 10.0f, y = (float) getHeight() * 0.5f;
+        juce::Path p;
+        p.addTriangle(x, y - 5.0f, x + 6.0f, y, x, y + 5.0f);
+        g.fillPath(p);
+    }
 }
 
 void FxSectionComponent::resized()
 {
-    auto bounds = getLocalBounds().reduced(10, 6);
-
-    // Top Header: FX Order selector
-    orderLabel.setBounds(bounds.getRight() - 250, 4, 75, 20);
-    orderBox.setBounds(bounds.getRight() - 170, 4, 160, 20);
-
-    bounds.removeFromTop(24); // Title bar
-
-    float cardW = (bounds.getWidth() - 16.0f) / 3.0f;
-    int cardH = bounds.getHeight();
-
-    int startY = bounds.getY();
-
-    // 1. Modulation FX
-    int mX = bounds.getX();
-    modTypeBox.setBounds(mX + 10, startY + 22, (int)cardW - 20, 20);
-    int knobW = 55;
-    int knobH = 68;
-    int kY = startY + 48;
-    modRateKnob.setBounds(mX + 10, kY, knobW, knobH);
-    modDepthKnob.setBounds(mX + 70, kY, knobW, knobH);
-    modFeedbackKnob.setBounds(mX + 130, kY, knobW, knobH);
-    // Big prominent Amount knob
-    modMixKnob.setBounds(mX + (int)cardW - 85, kY - 4, 75, 76);
-
-    // 2. Delay FX
-    int dX = bounds.getX() + (int)cardW + 8;
-    int syncBtnW = 85;
-    delayTypeBox.setBounds(dX + 10, startY + 22, (int)cardW - syncBtnW - 25, 20);
-    delaySyncBtn.setBounds(dX + (int)cardW - syncBtnW - 10, startY + 22, syncBtnW, 20);
-    delayTimeKnob.setBounds(dX + 10, kY, knobW, knobH);
-    delayFeedbackKnob.setBounds(dX + 70, kY, knobW, knobH);
-    delayToneKnob.setBounds(dX + 130, kY, knobW, knobH);
-    delayMixKnob.setBounds(dX + (int)cardW - 85, kY - 4, 75, 76);
-
-    // 3. Reverb FX
-    int rX = bounds.getX() + ((int)cardW + 8) * 2;
-    reverbTypeBox.setBounds(rX + 10, startY + 22, (int)cardW - 20, 20);
-    reverbDecayKnob.setBounds(rX + 10, kY, knobW, knobH);
-    reverbDampingKnob.setBounds(rX + 70, kY, knobW, knobH);
-    reverbToneKnob.setBounds(rX + 130, kY, knobW, knobH);
-    reverbMixKnob.setBounds(rX + (int)cardW - 85, kY - 4, 75, 76);
-}
-
-void FxSectionComponent::updateSyncState()
-{
-    bool sync = apvtsRef.getRawParameterValue(CrossModIDs::delayFxSync.getParamID())->load() > 0.5f;
-    if (sync != lastDelaySynced)
+    auto r = getLocalBounds();
+    order.setBounds(10, 76, 116, 24);
+    r.removeFromLeft(140);
+    Effect* const orders[4][3] = { { &modulation, &delay, &reverb }, { &delay, &modulation, &reverb }, { &modulation, &reverb, &delay }, { &reverb, &delay, &modulation } };
+    constexpr int gap = 14;
+    const int w = (r.getWidth() - 2 * gap) / 3;
+    for (auto* e : orders[juce::jlimit(0, 3, shownOrder)])
     {
-        lastDelaySynced = sync;
-        updateDelayTimeAttachment(sync);
+        e->setBounds(r.removeFromLeft(w));
+        r.removeFromLeft(gap);
     }
 }
 
-void FxSectionComponent::updateDelayTimeAttachment(bool isSynced)
+void FxSectionComponent::tick()
 {
-    delayTimeKnob.attachment.reset();
-    if (isSynced)
+    auto& s = processor.getAPVTS();
+    if (const int now = (int) get(s, CrossModIDs::fxRoutingOrder); now != shownOrder)
     {
-        auto syncChoices = ParameterFactory::getSyncRateChoices();
-        delayTimeKnob.slider->setRange(0, syncChoices.size() - 1, 1);
-        delayTimeKnob.slider->textFromValueFunction = [](double v) {
-            auto choices = ParameterFactory::getSyncRateChoices();
-            int idx = std::clamp((int)std::round(v), 0, choices.size() - 1);
-            return choices[idx];
-        };
-        delayTimeKnob.slider->valueFromTextFunction = [](const juce::String& text) {
-            auto choices = ParameterFactory::getSyncRateChoices();
-            for (int i = 0; i < choices.size(); ++i)
-                if (choices[i].equalsIgnoreCase(text.trim()))
-                    return (double)i;
-            return 8.0;
-        };
-        delayTimeKnob.slider->setTextValueSuffix("");
-        delayTimeKnob.slider->setParamInfo(CrossModIDs::delayFxSyncRate.getParamID(),
-                                          apvtsRef.getParameter(CrossModIDs::delayFxSyncRate.getParamID()),
-                                          &midiLearnRef);
-        delayTimeKnob.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            apvtsRef, CrossModIDs::delayFxSyncRate.getParamID(), *delayTimeKnob.slider);
-        delayTimeKnob.label->setText("SYNC TIME", juce::dontSendNotification);
+        shownOrder = now;
+        resized();
+        repaint();
     }
-    else
+    if (synced != isOn(s, CrossModIDs::delayFxSync))
+        attachDelayTime();
+    const auto show = [&](Effect& e, const juce::ParameterID& amount, ModDestination d)
     {
-        auto* param = apvtsRef.getParameter(CrossModIDs::delayFxTime.getParamID());
-        auto range = param->getNormalisableRange();
-        delayTimeKnob.slider->setRange(range.start, range.end, range.interval);
-        delayTimeKnob.slider->textFromValueFunction = nullptr;
-        delayTimeKnob.slider->valueFromTextFunction = nullptr;
-        delayTimeKnob.slider->setTextValueSuffix(" s");
-        delayTimeKnob.slider->setParamInfo(CrossModIDs::delayFxTime.getParamID(), param, &midiLearnRef);
-        delayTimeKnob.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            apvtsRef, CrossModIDs::delayFxTime.getParamID(), *delayTimeKnob.slider);
-        delayTimeKnob.label->setText("TIME", juce::dontSendNotification);
-    }
+        const bool on = get(s, amount) > 0.001f || !Routes::to(s, d).empty();
+        if (std::exchange(e.on, on) != on)
+            e.repaint();
+        for (int i = 0; i < 3; ++i)
+            e.knobs[i].setInUse(on && !(&e == &modulation && i == 2 && get(s, CrossModIDs::modFxType) > 2.5f));
+    };
+    show(modulation, CrossModIDs::modFxMix, ModDestination::ModFxMix);
+    show(delay, CrossModIDs::delayFxMix, ModDestination::DelayFxMix);
+    show(reverb, CrossModIDs::reverbFxMix, ModDestination::ReverbFxMix);
 }

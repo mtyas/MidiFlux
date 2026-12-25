@@ -1,5 +1,4 @@
 #include "EffectSlotComponent.h"
-#include "TransientLookAndFeel.h"
 
 juce::Colour EffectSlotComponent::getCategoryColour(EffectType type)
 {
@@ -9,571 +8,288 @@ juce::Colour EffectSlotComponent::getCategoryColour(EffectType type)
 
     // 1. Dynamics (1..4)
     if (t >= static_cast<int>(EffectType::CompressorVCA) && t <= static_cast<int>(EffectType::Gate))
-        return juce::Colour(0xff10b981); // Emerald Jade
+        return juce::Colour(0xff49b994); // Emerald Jade
 
     // 2. EQ & Filter (5..9)
     if (t >= static_cast<int>(EffectType::EqualizerParametric) && t <= static_cast<int>(EffectType::FilterBandpass))
-        return juce::Colour(0xff06b6d4); // Cyan
+        return juce::Colour(0xff4ebed1); // Cyan
 
     // 3. Distortion & Saturation (10..16)
     if (t >= static_cast<int>(EffectType::DistortionHardClip) && t <= static_cast<int>(EffectType::TapeSat))
-        return juce::Colour(0xfff97316); // Warm Amber / Orange
+        return juce::Colour(0xffdf8f58); // Warm Amber / Orange
 
     // 4. Lo-Fi & Glitch (17..21)
     if (t >= static_cast<int>(EffectType::Bitcrush) && t <= static_cast<int>(EffectType::GlitchGranular))
-        return juce::Colour(0xfff43f5e); // Pink / Rose
+        return juce::Colour(0xffdd657a); // Pink / Rose
 
     // 5. Pitch & Modulation (22..27)
     if (t >= static_cast<int>(EffectType::PitchShifter) && t <= static_cast<int>(EffectType::ModulationTremolo))
-        return juce::Colour(0xff8b5cf6); // Electric Violet
+        return juce::Colour(0xff916fde); // Electric Violet
 
     // 6. Delay (28..30)
     if (t >= static_cast<int>(EffectType::DelayStereo) && t <= static_cast<int>(EffectType::DelayTapeEcho))
-        return juce::Colour(0xffeab308); // Gold / Yellow
+        return juce::Colour(0xffd9b851); // Gold / Yellow
 
     // 7. Reverb (31..35)
     if (t >= static_cast<int>(EffectType::ReverbRoom) && t <= static_cast<int>(EffectType::ReverbShimmer))
-        return juce::Colour(0xff3b82f6); // Ocean Blue
+        return juce::Colour(0xff6492de); // Ocean Blue
 
     return juce::Colour(0xff94a3b8);
 }
 
-EffectSlotComponent::EffectSlotComponent(juce::AudioProcessorValueTreeState& state, TransientSplitEngine& engineToUse, int slotIndex)
-    : apvts(state), engine(engineToUse), globalSlotIdx(slotIndex)
+namespace
 {
-    const bool isBank1 = (globalSlotIdx < 4);
-    const int localSlotIdx = isBank1 ? globalSlotIdx : (globalSlotIdx - 4);
-    const juce::Colour accent = getCategoryColour(EffectType::Bypass);
+    juce::String slotPrefix(int slot) { return (slot < 4 ? "transSlot" : "sustSlot") + juce::String(slot % 4); }
+}
 
-    srcParamID     = isBank1 ? IDs::getTransSlotSrc(localSlotIdx).getParamID()     : IDs::getSustSlotSrc(localSlotIdx).getParamID();
-    typeParamID    = isBank1 ? IDs::getTransSlotType(localSlotIdx).getParamID()    : IDs::getSustSlotType(localSlotIdx).getParamID();
-    bypassParamID  = isBank1 ? IDs::getTransSlotBypass(localSlotIdx).getParamID()  : IDs::getSustSlotBypass(localSlotIdx).getParamID();
-    inGainParamID  = isBank1 ? IDs::getTransSlotInGain(localSlotIdx).getParamID()  : IDs::getSustSlotInGain(localSlotIdx).getParamID();
-    outGainParamID = isBank1 ? IDs::getTransSlotOutGain(localSlotIdx).getParamID() : IDs::getSustSlotOutGain(localSlotIdx).getParamID();
-    p1ParamID      = isBank1 ? IDs::getTransSlotP1(localSlotIdx).getParamID()      : IDs::getSustSlotP1(localSlotIdx).getParamID();
-    p2ParamID      = isBank1 ? IDs::getTransSlotP2(localSlotIdx).getParamID()      : IDs::getSustSlotP2(localSlotIdx).getParamID();
-    p3ParamID      = isBank1 ? IDs::getTransSlotP3(localSlotIdx).getParamID()      : IDs::getSustSlotP3(localSlotIdx).getParamID();
-    p4ParamID      = isBank1 ? IDs::getTransSlotP4(localSlotIdx).getParamID()      : IDs::getSustSlotP4(localSlotIdx).getParamID();
-    p5ParamID      = isBank1 ? IDs::getTransSlotP5(localSlotIdx).getParamID()      : IDs::getSustSlotP5(localSlotIdx).getParamID();
-    mixParamID     = isBank1 ? IDs::getTransSlotMix(localSlotIdx).getParamID()     : IDs::getSustSlotMix(localSlotIdx).getParamID();
-    destParamID    = isBank1 ? IDs::getTransSlotDest(localSlotIdx).getParamID()    : IDs::getSustSlotDest(localSlotIdx).getParamID();
-
+EffectSlotComponent::EffectSlotComponent(omni::State& s, TransientSplitEngine& e, int slotIndex)
+    : state(s), engine(e), slot(slotIndex), prefix(slotPrefix(slotIndex)), graph(s, e, slotIndex, prefix)
+{
     for (int t = 0; t < 36; ++t)
     {
-        const auto effType = static_cast<EffectType>(t);
         for (int p = 0; p < 5; ++p)
-            effectParamCache[t][p] = EffectSlot::getParamInfoForType(effType, p).defaultVal;
-        effectParamCache[t][5] = 1.0f;
+            remembered[static_cast<size_t>(t)][static_cast<size_t>(p)] = EffectSlot::getParamInfoForType(static_cast<EffectType>(t), p).defaultVal;
+        remembered[static_cast<size_t>(t)][5] = 1.0f;
     }
 
-    slotTitle.setText("SLOT " + juce::String(globalSlotIdx + 1), juce::dontSendNotification);
-    slotTitle.setFont(juce::FontOptions(11.5f, juce::Font::bold));
-    slotTitle.setColour(juce::Label::textColourId, accent);
-    slotTitle.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(slotTitle);
+    effectButton.setTooltip("Choose the effect in this slot");
+    effectButton.onClick = [this] { chooseEffect(); };
+    addAndMakeVisible(effectButton);
+    addButton.setTooltip("Choose an effect for this slot");
+    addButton.onClick = [this] { chooseEffect(); };
+    addChildComponent(addButton);
+    addAndMakeVisible(power);
+    addAndMakeVisible(source);
+    addAndMakeVisible(destination);
+    addChildComponent(graph);
+    graph.setTooltip("Drag the handles. Wheel over a handle: its third setting. Double-click: reset");
 
-    bypassButton.setClickingTogglesState(true);
-    bypassButton.setButtonText("ON");
-    bypassButton.getProperties().set("accentColor", accent.toString());
-    bypassButton.getProperties().set("isBypassToggle", true);
-    bypassButton.onClick = [this]() {
-        updateParamLabels();
-        repaint();
-    };
-    addAndMakeVisible(bypassButton);
+    const auto n = juce::String(slot + 1);
+    power.attach(state, prefix + "_bypass", TransientLookAndFeel::textMuted, "Switches slot " + n + " on or off. Off: it is silent", "isBypassToggle");
+    source.attach(state, prefix + "_src", "Where slot " + n + " gets its sound from");
+    destination.attach(state, prefix + "_dest", "Where slot " + n + " sends its sound to");
 
-    inputSourceCombo.addItem("IN: Disconnected", 1);
-    inputSourceCombo.addItem("IN: Stereo In", 2);
-    inputSourceCombo.addItem("IN: Attack", 3);
-    inputSourceCombo.addItem("IN: Body", 4);
-    inputSourceCombo.addItem("IN: Filter 1", 5);
-    inputSourceCombo.addItem("IN: Filter 2", 6);
-    inputSourceCombo.addItem("IN: Filter 3", 7);
-    inputSourceCombo.addItem("IN: Left (L)", 8);
-    inputSourceCombo.addItem("IN: Right (R)", 9);
-    inputSourceCombo.addItem("IN: Mid (M)", 10);
-    inputSourceCombo.addItem("IN: Side (S)", 11);
-    inputSourceCombo.addItem("IN: Dynamic High", 12);
-    inputSourceCombo.addItem("IN: Dynamic Low", 13);
-    inputSourceCombo.addItem("IN: Harmonic", 14);
-    inputSourceCombo.addItem("IN: Noise", 15);
-    inputSourceCombo.addItem("IN: In-Phase", 16);
-    inputSourceCombo.addItem("IN: Spatial", 17);
-    for (int s = 1; s <= 8; ++s)
-        inputSourceCombo.addItem("IN: Slot " + juce::String(s), 17 + s);
-    inputSourceCombo.setTooltip("Select audio input source feeding Slot " + juce::String(globalSlotIdx + 1));
-    addAndMakeVisible(inputSourceCombo);
+    for (int i = 0; i < 6; ++i)
+    {
+        auto* knob = knobs.add(new OmniKnob(i == 5 ? "Mix" : "", TransientLookAndFeel::textMuted, omni::Unit::percent));
+        knob->attach(state, prefix + (i == 5 ? "_mix" : "_p" + juce::String(i + 1)), &engine, static_cast<ModDest>(17 + slot * 6 + i));
+        addChildComponent(knob);
+    }
+    knobs[5]->setTooltip("How much of the effect you hear against the sound that goes in");
+    for (const auto& [name, id, colour] : { std::tuple("In", "_ingain", 0xff68d590), std::tuple("Out", "_outgain", 0xff71a2df) })
+    {
+        auto* knob = knobs.add(new OmniKnob(name, juce::Colour(static_cast<juce::uint32>(colour)), omni::Unit::dB));
+        knob->attach(state, prefix + id);
+        knob->setTextFunctions([](double v) { return v <= -23.5 ? juce::String("Off") : omni::text(v, omni::Unit::dB); },
+                               [](const juce::String& t) { return t.containsIgnoreCase("off") ? -24.0 : omni::fromText(t, omni::Unit::dB); });
+        knob->setTooltip(juce::String(name) + (knob == knobs[6] ? "put level, before the effect" : "put level, after the effect"));
+        addAndMakeVisible(knob);
+    }
 
-    // Algorithm Selection ComboBox with Submenus
+    type = static_cast<EffectType>(juce::roundToInt(value("_type")));
+    lastOn = isOn();
+    showEffect();
+    showConnections();
+}
+
+void EffectSlotComponent::chooseEffect(juce::Component* button)
+{
+    using T = EffectType;
+    struct Group { const char* name; int first, last; };
+    static constexpr Group groups[] = { { "Dynamics", 1, 4 }, { "EQ and filter", 5, 9 }, { "Distortion", 10, 16 }, { "Lo-fi and glitch", 17, 21 },
+                                        { "Pitch and modulation", 22, 27 }, { "Delay", 28, 30 }, { "Reverb", 31, 35 } };
     juce::PopupMenu menu;
-    menu.addItem(static_cast<int>(EffectType::Bypass) + 1, "Bypass (Direct Dry Through)");
-
-    // 1. Dynamics
-    juce::PopupMenu dynamicsMenu;
-    dynamicsMenu.addItem(static_cast<int>(EffectType::CompressorVCA) + 1, "VCA Compressor");
-    dynamicsMenu.addItem(static_cast<int>(EffectType::CompressorOpto) + 1, "Opto Compressor (LA-2A)");
-    dynamicsMenu.addItem(static_cast<int>(EffectType::CompressorFET) + 1, "FET Compressor (1176)");
-    dynamicsMenu.addItem(static_cast<int>(EffectType::Gate) + 1, "Noise Gate / Expander");
-    menu.addSubMenu("Dynamics", dynamicsMenu);
-
-    // 2. EQ & Filter
-    juce::PopupMenu eqMenu;
-    eqMenu.addItem(static_cast<int>(EffectType::EqualizerParametric) + 1, "Parametric 3-Band EQ");
-    eqMenu.addItem(static_cast<int>(EffectType::EqualizerGraphic) + 1, "Graphic 5-Band EQ");
-    eqMenu.addItem(static_cast<int>(EffectType::EqualizerTilt) + 1, "Tilt EQ");
-    eqMenu.addItem(static_cast<int>(EffectType::FilterDualHPLP) + 1, "Dual HP / LP Filter");
-    eqMenu.addItem(static_cast<int>(EffectType::FilterBandpass) + 1, "Bandpass & Notch Filter");
-    menu.addSubMenu("EQ & Filter", eqMenu);
-
-    // 3. Distortion & Saturation
-    juce::PopupMenu distMenu;
-    distMenu.addItem(static_cast<int>(EffectType::DistortionHardClip) + 1, "Hard Clip Distortion");
-    distMenu.addItem(static_cast<int>(EffectType::DistortionTube) + 1, "Tube Saturation");
-    distMenu.addItem(static_cast<int>(EffectType::DistortionWavefolder) + 1, "Wavefolder Distortion");
-    distMenu.addItem(static_cast<int>(EffectType::FuzzGermanium) + 1, "Germanium Fuzz");
-    distMenu.addItem(static_cast<int>(EffectType::FuzzOctave) + 1, "Octave Fuzz");
-    distMenu.addItem(static_cast<int>(EffectType::Overdrive) + 1, "Overdrive");
-    distMenu.addItem(static_cast<int>(EffectType::TapeSat) + 1, "Tape Saturation");
-    menu.addSubMenu("Distortion & Sat", distMenu);
-
-    // 4. Lo-Fi & Glitch
-    juce::PopupMenu lofiMenu;
-    lofiMenu.addItem(static_cast<int>(EffectType::Bitcrush) + 1, "Bitcrusher & Decimator");
-    lofiMenu.addItem(static_cast<int>(EffectType::GlitchStutter) + 1, "Stutter Repeater");
-    lofiMenu.addItem(static_cast<int>(EffectType::GlitchTapeStop) + 1, "Tape Stop Glitch");
-    lofiMenu.addItem(static_cast<int>(EffectType::GlitchReverse) + 1, "Reverse Slice");
-    lofiMenu.addItem(static_cast<int>(EffectType::GlitchGranular) + 1, "Granular Jitter");
-    menu.addSubMenu("Lo-Fi & Glitch", lofiMenu);
-
-    // 5. Pitch & Modulation
-    juce::PopupMenu pitchModMenu;
-    pitchModMenu.addItem(static_cast<int>(EffectType::PitchShifter) + 1, "Pitch Shifter (-24..+24 st)");
-    pitchModMenu.addItem(static_cast<int>(EffectType::FrequencyShifter) + 1, "Bode Frequency Shifter");
-    pitchModMenu.addItem(static_cast<int>(EffectType::ModulationChorus) + 1, "Stereo Chorus");
-    pitchModMenu.addItem(static_cast<int>(EffectType::ModulationFlanger) + 1, "Flanger");
-    pitchModMenu.addItem(static_cast<int>(EffectType::ModulationPhaser) + 1, "4-Stage Phaser");
-    pitchModMenu.addItem(static_cast<int>(EffectType::ModulationTremolo) + 1, "Tremolo / Auto-Pan");
-    menu.addSubMenu("Pitch & Modulation", pitchModMenu);
-
-    // 6. Delay
-    juce::PopupMenu delayMenu;
-    delayMenu.addItem(static_cast<int>(EffectType::DelayStereo) + 1, "Stereo Delay");
-    delayMenu.addItem(static_cast<int>(EffectType::DelayPingPong) + 1, "Ping-Pong Delay");
-    delayMenu.addItem(static_cast<int>(EffectType::DelayTapeEcho) + 1, "Tape Echo");
-    menu.addSubMenu("Delay & Echo", delayMenu);
-
-    // 7. Reverb
-    juce::PopupMenu reverbMenu;
-    reverbMenu.addItem(static_cast<int>(EffectType::ReverbRoom) + 1, "Room Reverb");
-    reverbMenu.addItem(static_cast<int>(EffectType::ReverbHall) + 1, "Hall Reverb");
-    reverbMenu.addItem(static_cast<int>(EffectType::ReverbPlate) + 1, "Plate Reverb");
-    reverbMenu.addItem(static_cast<int>(EffectType::ReverbSpring) + 1, "Spring Reverb");
-    reverbMenu.addItem(static_cast<int>(EffectType::ReverbShimmer) + 1, "Shimmer Reverb");
-    menu.addSubMenu("Reverb & Space", reverbMenu);
-
-    *typeCombo.getRootMenu() = menu;
-    typeCombo.setTextWhenNothingSelected("Select Algorithm...");
-
-    typeCombo.onChange = [this]()
+    for (const auto& group : groups)
     {
-        const int newId = typeCombo.getSelectedId();
-        const EffectType newType = static_cast<EffectType>(newId - 1);
-
-        if (newType != lastType)
-        {
-            const int lastIdx = static_cast<int>(lastType);
-            if (lastIdx >= 0 && lastIdx < 36)
-            {
-                effectParamCache[lastIdx][0] = static_cast<float>(p1Slider.getValue());
-                effectParamCache[lastIdx][1] = static_cast<float>(p2Slider.getValue());
-                effectParamCache[lastIdx][2] = static_cast<float>(p3Slider.getValue());
-                effectParamCache[lastIdx][3] = static_cast<float>(p4Slider.getValue());
-                effectParamCache[lastIdx][4] = static_cast<float>(p5Slider.getValue());
-                effectParamCache[lastIdx][5] = static_cast<float>(mixSlider.getValue());
-            }
-
-            const int newIdx = static_cast<int>(newType);
-            if (newIdx >= 0 && newIdx < 36)
-            {
-                if (auto* p = apvts.getParameter(p1ParamID)) p->setValueNotifyingHost(p->convertTo0to1(effectParamCache[newIdx][0]));
-                if (auto* p = apvts.getParameter(p2ParamID)) p->setValueNotifyingHost(p->convertTo0to1(effectParamCache[newIdx][1]));
-                if (auto* p = apvts.getParameter(p3ParamID)) p->setValueNotifyingHost(p->convertTo0to1(effectParamCache[newIdx][2]));
-                if (auto* p = apvts.getParameter(p4ParamID)) p->setValueNotifyingHost(p->convertTo0to1(effectParamCache[newIdx][3]));
-                if (auto* p = apvts.getParameter(p5ParamID)) p->setValueNotifyingHost(p->convertTo0to1(effectParamCache[newIdx][4]));
-                if (auto* p = apvts.getParameter(mixParamID)) p->setValueNotifyingHost(p->convertTo0to1(effectParamCache[newIdx][5]));
-            }
-
-            lastType = newType;
-        }
-
-        updateParamLabels();
-        resized();
-        repaint();
-    };
-    addAndMakeVisible(typeCombo);
-
-    // 4 Stereo Output Bus routing destination ComboBox
-    routeCombo.addItem("OUT: Disconnected", 1);
-    routeCombo.addItem("OUT: Bus 1 (Main)", 2);
-    routeCombo.addItem("OUT: Bus 2 (Aux 1)", 3);
-    routeCombo.addItem("OUT: Bus 3 (Aux 2)", 4);
-    routeCombo.addItem("OUT: Bus 4 (Aux 3)", 5);
-    routeCombo.addItem("OUT: All Buses", 6);
-    routeCombo.addItem("OUT: Next Slot", 7);
-    for (int s = 1; s <= 8; ++s)
-        routeCombo.addItem("OUT: -> Slot " + juce::String(s), 7 + s);
-    routeCombo.setTooltip("Select audio destination for Slot " + juce::String(globalSlotIdx + 1));
-    addAndMakeVisible(routeCombo);
-
-    passThroughInfoLabel.setText("DIRECT DRY PASS-THROUGH", juce::dontSendNotification);
-    passThroughInfoLabel.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    passThroughInfoLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-    passThroughInfoLabel.setJustificationType(juce::Justification::centred);
-    addChildComponent(passThroughInfoLabel);
-
-    auto setupRotary = [this](juce::Slider& s, juce::Label& l, const juce::String& text, const juce::Colour& col, bool showDb = false)
+        juce::PopupMenu effects;
+        const auto colour = getCategoryColour(static_cast<T>(group.first));
+        for (int t = group.first; t <= group.last; ++t)
+            effects.addColouredItem(t + 1, EffectSlot::getEffectName(static_cast<T>(t)), colour.brighter(0.25f), true, static_cast<int>(type) == t);
+        juce::PopupMenu::Item item(group.name);
+        item.colour = colour.brighter(0.25f);
+        item.subMenu = std::make_unique<juce::PopupMenu>(effects);
+        menu.addItem(std::move(item));
+    }
+    menu.addSeparator();
+    menu.addItem(1, "No effect (the sound passes unchanged)", true, type == T::Bypass);
+    const juce::Component::SafePointer<EffectSlotComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(button != nullptr ? button : addButton.isVisible() ? &addButton : &effectButton), [safe](int chosen)
     {
-        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 44, 13);
-        s.getProperties().set("accentColor", col.toString());
-        if (showDb)
-        {
-            s.setTextValueSuffix(" dB");
-            s.setNumDecimalPlacesToDisplay(1);
-        }
-        else
-        {
-            s.setNumDecimalPlacesToDisplay(2);
-        }
-        addChildComponent(s);
-
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(8.5f, juce::Font::bold));
-        l.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-        l.setJustificationType(juce::Justification::centred);
-        addChildComponent(l);
-    };
-
-    setupRotary(inGainSlider, inGainLabel, "IN LEVEL", juce::Colour(0xff4ade80), true);
-    setupRotary(p1Slider, p1Label, "P1", accent);
-    setupRotary(p2Slider, p2Label, "P2", accent);
-    setupRotary(p3Slider, p3Label, "P3", accent);
-    setupRotary(p4Slider, p4Label, "P4", accent);
-    setupRotary(p5Slider, p5Label, "P5", accent);
-    setupRotary(mixSlider, mixLabel, "MIX", accent);
-    mixSlider.setTextValueSuffix(" %");
-    mixSlider.setNumDecimalPlacesToDisplay(0);
-    mixSlider.textFromValueFunction = [](double v) {
-        return juce::String(static_cast<int>(std::round(v * 100.0))) + " %";
-    };
-
-    setupRotary(outGainSlider, outGainLabel, "OUT LEVEL", juce::Colour(0xff60a5fa), true);
-
-    inputSourceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, srcParamID, inputSourceCombo);
-    typeAttachment        = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, typeParamID, typeCombo);
-    routeAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, destParamID, routeCombo);
-    bypassAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, bypassParamID, bypassButton);
-    inGainAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, inGainParamID, inGainSlider);
-    outGainAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, outGainParamID, outGainSlider);
-    p1Attachment          = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, p1ParamID, p1Slider);
-    p2Attachment          = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, p2ParamID, p2Slider);
-    p3Attachment          = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, p3ParamID, p3Slider);
-    p4Attachment          = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, p4ParamID, p4Slider);
-    p5Attachment          = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, p5ParamID, p5Slider);
-    mixAttachment         = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, mixParamID, mixSlider);
-
-    apvts.addParameterListener(srcParamID, this);
-    apvts.addParameterListener(typeParamID, this);
-    apvts.addParameterListener(bypassParamID, this);
-    apvts.addParameterListener(destParamID, this);
-
-    updateParamLabels();
-    updateRouteChoices();
-    updateInputSourceChoices();
+        if (safe != nullptr && chosen > 0)
+            safe->setEffect(static_cast<EffectType>(chosen - 1));
+    });
 }
 
-EffectSlotComponent::~EffectSlotComponent()
+/** Only what the user chooses here brings the effect's own settings along. A preset, an undo or the DAW sets its own */
+void EffectSlotComponent::setEffect(EffectType newType)
 {
-    apvts.removeParameterListener(srcParamID, this);
-    apvts.removeParameterListener(typeParamID, this);
-    apvts.removeParameterListener(bypassParamID, this);
-    apvts.removeParameterListener(destParamID, this);
+    if (newType == type)
+        return;
+    static constexpr const char* ids[] = { "_p1", "_p2", "_p3", "_p4", "_p5", "_mix" };
+    auto& old = remembered[static_cast<size_t>(type)];
+    for (size_t i = 0; i < 6; ++i)
+        old[i] = value(ids[i]);
+    omni::setOnce(parameter("_type"), static_cast<int>(newType));
+    if (newType != EffectType::Bypass)
+        for (size_t i = 0; i < 6; ++i)
+            omni::setOnce(parameter(ids[i]), remembered[static_cast<size_t>(newType)][i]);
+    if (!isOn())
+        omni::setOnce(parameter("_bypass"), 0.0);
 }
 
-void EffectSlotComponent::parameterChanged(const juce::String& /*parameterID*/, float /*newValue*/)
+void EffectSlotComponent::showEffect()
 {
-    triggerAsyncUpdate(); // cancelled by itself if this component is deleted first
-}
-
-void EffectSlotComponent::handleAsyncUpdate()
-{
-    updateParamLabels();
-    updateRouteChoices();
-    updateInputSourceChoices();
+    const bool empty = type == EffectType::Bypass;
+    const auto colour = isOn() ? getCategoryColour(type) : TransientLookAndFeel::textMuted;
+    effectButton.setButtonText(empty ? "No effect" : EffectSlot::getEffectName(type));
+    addButton.setVisible(empty);
+    graph.setVisible(!empty);
+    power.getProperties().set("accentColor", getCategoryColour(type).toString());
+    power.repaint();
+    std::array<OmniKnob*, 5> effectKnobs {};
+    for (int i = 0; i < 6; ++i)
+    {
+        auto* knob = knobs[i];
+        knob->setVisible(!empty);
+        knob->setColour(colour);
+        if (i == 5)
+            break;
+        effectKnobs[static_cast<size_t>(i)] = knob;
+        const auto info = EffectSlot::getParamInfoForType(type, i);
+        const bool sync = i == 4 && omni::hasTempoSync(type);
+        knob->setKnobName(sync ? "Sync" : info.name);
+        knob->setTooltip(sync ? "Follows the tempo of your DAW in this note length, instead of the first knob. Fully left: free" : info.name);
+        knob->setDoubleClickReturnValue(true, info.defaultVal);
+        knob->setCentred(omni::effectValue(type, i, 0.0).value < 0.0 && std::abs(omni::effectValue(type, i, 0.0).value + omni::effectValue(type, i, 1.0).value) < 0.001);
+        const auto shown = type;
+        knob->setTextFunctions([this, shown, i](double v) { return omni::effectText(shown, i, v, i == 0 ? value("_p5") : 0.0); },
+                               [shown, i](const juce::String& t) { return omni::effectFromText(shown, i, t); });
+    }
+    graph.setEffect(type, colour, effectKnobs);
     resized();
     repaint();
 }
 
-void EffectSlotComponent::updateRouteChoices()
+void EffectSlotComponent::showConnections()
 {
+    std::array<int, 16> now {};
     for (int s = 0; s < 8; ++s)
     {
-        const int itemId = 8 + s;
-        if (s == globalSlotIdx || engine.wouldCreateCycle(globalSlotIdx, s))
-        {
-            routeCombo.changeItemText(itemId, "OUT: -> Slot " + juce::String(s + 1) + " (Loop)");
-        }
-        else
-        {
-            routeCombo.changeItemText(itemId, "OUT: -> Slot " + juce::String(s + 1));
-        }
+        now[static_cast<size_t>(s)] = juce::roundToInt(omni::get(state, slotPrefix(s) + "_src"));
+        now[static_cast<size_t>(s) + 8] = juce::roundToInt(omni::get(state, slotPrefix(s) + "_dest"));
     }
-}
-
-void EffectSlotComponent::updateInputSourceChoices()
-{
+    if (now == lastConnections && getWidth() > 0)
+        return;
+    lastConnections = now;
+    hasInput = now[static_cast<size_t>(slot)] != 0;
+    hasOutput = now[static_cast<size_t>(slot) + 8] != 0;
     for (int s = 0; s < 8; ++s)
     {
-        const int itemId = 18 + s;
-        if (s == globalSlotIdx || engine.wouldCreateCycle(s, globalSlotIdx))
-        {
-            inputSourceCombo.changeItemText(itemId, "IN: Slot " + juce::String(s + 1) + " Out (Loop)");
-        }
-        else
-        {
-            inputSourceCombo.changeItemText(itemId, "IN: Slot " + juce::String(s + 1) + " Out");
-        }
+        const int to = now[static_cast<size_t>(s) + 8];
+        hasInput = hasInput || to == 7 + slot || (to == 6 && s + 1 == slot);
+        hasOutput = hasOutput || now[static_cast<size_t>(s)] == 17 + slot;
+        // A slot cannot feed itself, not even by way of others
+        source.setItemEnabled(18 + s, s != slot && !engine.wouldCreateCycle(s, slot));
+        destination.setItemEnabled(8 + s, s != slot && !engine.wouldCreateCycle(slot, s));
     }
+    repaint();
 }
 
-void EffectSlotComponent::updateParamLabels()
+void EffectSlotComponent::tick()
 {
-    const int selectedId = typeCombo.getSelectedId();
-    const EffectType effType = static_cast<EffectType>(selectedId - 1);
-    const juce::Colour catCol = getCategoryColour(effType);
-
-    const bool isBypassed = bypassButton.getToggleState();
-    bypassButton.setButtonText(isBypassed ? "OFF" : "ON");
-    bypassButton.getProperties().set("accentColor", isBypassed ? juce::Colour(0xff3a4152).toString() : catCol.toString());
-
-    slotTitle.setColour(juce::Label::textColourId, isBypassed ? TransientLookAndFeel::textMuted : catCol);
-
-    auto updateKnobCol = [&catCol](juce::Slider& s) {
-        s.getProperties().set("accentColor", catCol.toString());
-        s.repaint();
-    };
-
-    updateKnobCol(p1Slider);
-    updateKnobCol(p2Slider);
-    updateKnobCol(p3Slider);
-    updateKnobCol(p4Slider);
-    updateKnobCol(p5Slider);
-    updateKnobCol(mixSlider);
-
-    inGainSlider.setVisible(true);
-    inGainLabel.setVisible(true);
-    outGainSlider.setVisible(true);
-    outGainLabel.setVisible(true);
-
-    if (effType == EffectType::Bypass)
+    if (!isShowing())
+        return;
+    const auto now = static_cast<EffectType>(juce::roundToInt(value("_type")));
+    if (now != type || isOn() != lastOn)
     {
-        passThroughInfoLabel.setVisible(true);
-        mixSlider.setVisible(false);
-        mixLabel.setVisible(false);
-
-        p1Slider.setVisible(false); p1Label.setVisible(false);
-        p2Slider.setVisible(false); p2Label.setVisible(false);
-        p3Slider.setVisible(false); p3Label.setVisible(false);
-        p4Slider.setVisible(false); p4Label.setVisible(false);
-        p5Slider.setVisible(false); p5Label.setVisible(false);
+        type = now;
+        lastOn = isOn();
+        showEffect();
     }
-    else
-    {
-        passThroughInfoLabel.setVisible(false);
-        mixSlider.setVisible(true);
-        mixLabel.setVisible(true);
-
-        auto getSyncDivisionName = [](float v) -> juce::String
-        {
-            if (v < 0.03f) return "Free";
-            const int divIdx = std::clamp(static_cast<int>(std::round(v * 14.0f)), 0, 14);
-            switch (divIdx)
-            {
-                case 0:  return "Free";
-                case 1:  return "1/32";
-                case 2:  return "1/16";
-                case 3:  return "1/8T";
-                case 4:  return "1/16D";
-                case 5:  return "1/8";
-                case 6:  return "1/4T";
-                case 7:  return "1/8D";
-                case 8:  return "1/4";
-                case 9:  return "1/2T";
-                case 10: return "1/4D";
-                case 11: return "1/2";
-                case 12: return "1 Bar";
-                case 13: return "2 Bars";
-                case 14: return "4 Bars";
-                default: return "Free";
-            }
-        };
-
-        auto checkParam = [this, effType, getSyncDivisionName](int idx, juce::Slider& s, juce::Label& l)
-        {
-            auto info = EffectSlot::getParamInfoForType(effType, idx);
-            if (info.name.isNotEmpty() && info.name != "-")
-            {
-                s.setVisible(true);
-                l.setVisible(true);
-
-                if (info.name == "Tempo Sync")
-                {
-                    l.setText("SYNC / DIV", juce::dontSendNotification);
-                    s.setTextValueSuffix("");
-                    s.setNumDecimalPlacesToDisplay(0);
-                    s.textFromValueFunction = [getSyncDivisionName](double v) {
-                        return getSyncDivisionName(static_cast<float>(v));
-                    };
-                    s.valueFromTextFunction = [](const juce::String& text) {
-                        if (text.containsIgnoreCase("Free")) return 0.0;
-                        if (text.containsIgnoreCase("1/32")) return 1.0 / 14.0;
-                        if (text.containsIgnoreCase("1/16")) return 2.0 / 14.0;
-                        if (text.containsIgnoreCase("1/8T")) return 3.0 / 14.0;
-                        if (text.containsIgnoreCase("1/16D")) return 4.0 / 14.0;
-                        if (text.containsIgnoreCase("1/8")) return 5.0 / 14.0;
-                        if (text.containsIgnoreCase("1/4T")) return 6.0 / 14.0;
-                        if (text.containsIgnoreCase("1/8D")) return 7.0 / 14.0;
-                        if (text.containsIgnoreCase("1/4")) return 8.0 / 14.0;
-                        if (text.containsIgnoreCase("1/2T")) return 9.0 / 14.0;
-                        if (text.containsIgnoreCase("1/4D")) return 10.0 / 14.0;
-                        if (text.containsIgnoreCase("1/2")) return 11.0 / 14.0;
-                        if (text.containsIgnoreCase("1 Bar")) return 12.0 / 14.0;
-                        if (text.containsIgnoreCase("2 Bar")) return 13.0 / 14.0;
-                        if (text.containsIgnoreCase("4 Bar")) return 14.0 / 14.0;
-                        return text.getDoubleValue();
-                    };
-                }
-                else
-                {
-                    l.setText(info.name.toUpperCase(), juce::dontSendNotification);
-                    if (info.label.isNotEmpty()) s.setTextValueSuffix(" " + info.label);
-                    s.textFromValueFunction = nullptr;
-                    s.valueFromTextFunction = nullptr;
-                }
-            }
-            else
-            {
-                s.setVisible(false);
-                l.setVisible(false);
-            }
-        };
-
-        checkParam(0, p1Slider, p1Label);
-        checkParam(1, p2Slider, p2Label);
-        checkParam(2, p3Slider, p3Label);
-        checkParam(3, p4Slider, p4Label);
-        checkParam(4, p5Slider, p5Label);
-    }
+    showConnections();
+    if (omni::hasTempoSync(type))
+        knobs[0]->refreshText(); // shows the note length while Sync is on
+    repaint(inMeter.expanded(1));
+    repaint(outMeter.expanded(1));
 }
 
 void EffectSlotComponent::paint(juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
-    const bool isBypassed = bypassButton.getToggleState();
-    const bool isPowerOn = !isBypassed;
+    const bool empty = type == EffectType::Bypass;
+    const auto colour = getCategoryColour(type);
+    const auto r = getLocalBounds().toFloat().reduced(0.75f);
+    const bool lit = lastOn && !(empty && !hasInput);
+    g.setColour(lit ? juce::Colour(0xff161b26) : juce::Colour(0xff10131a));
+    g.fillRoundedRectangle(r, 8.0f);
+    g.setColour(lit ? colour.withAlpha(0.8f) : TransientLookAndFeel::borderCol);
+    g.drawRoundedRectangle(r, 8.0f, lit ? 1.5f : 1.0f);
 
-    const int selectedId = typeCombo.getSelectedId();
-    const EffectType effType = static_cast<EffectType>(selectedId - 1);
-    const juce::Colour catCol = getCategoryColour(effType);
+    const auto number = juce::Rectangle<float>(9.0f, 9.0f, 22.0f, 22.0f);
+    g.setColour(lit ? colour : TransientLookAndFeel::knobTrack);
+    g.fillEllipse(number);
+    g.setColour(lit ? TransientLookAndFeel::bgDark : TransientLookAndFeel::textBright);
+    g.setFont(omni::bold(12.5f));
+    g.drawText(juce::String(slot + 1), number, juce::Justification::centred);
 
-    // Card background
-    g.setColour(isPowerOn ? juce::Colour(0xff141824) : juce::Colour(0xff0e1017));
-    g.fillRoundedRectangle(bounds, 8.0f);
+    // An effect that is on but not connected makes no sound: say so
+    const bool warn = lastOn && !empty;
+    const auto connection = [&](const omni::ChoiceBox& box, const char* name, bool connected)
+    {
+        const bool alarm = warn && !connected;
+        g.setColour(alarm ? juce::Colour(0xffe1b25c) : TransientLookAndFeel::textMuted);
+        g.setFont(omni::bold(10.0f));
+        g.drawText(alarm ? juce::String(name) + "  not connected" : juce::String(name), box.getBounds().translated(3, -13).withHeight(13), juce::Justification::centredLeft);
+        if (alarm)
+            g.drawRoundedRectangle(box.getBounds().toFloat().expanded(0.5f), 5.0f, 1.5f);
+    };
+    connection(source, "IN FROM", hasInput);
+    connection(destination, "OUT TO", hasOutput);
 
-    // Card header bar
-    auto headerBounds = bounds.removeFromTop(56.0f);
-    g.setColour(isPowerOn ? catCol.withAlpha(0.16f) : juce::Colour(0xff161822));
-    g.fillRoundedRectangle(headerBounds, 8.0f);
-
-    // Glowing border when active
-    g.setColour(isPowerOn ? catCol.withAlpha(0.85f) : juce::Colour(0xff222736));
-    g.drawRoundedRectangle(getLocalBounds().toFloat(), 8.0f, isPowerOn ? 1.5f : 1.0f);
+    omni::meter(g, inMeter.toFloat(), engine.getDisplay().getSlotIn(slot), juce::Colour(0xff68d590));
+    omni::meter(g, outMeter.toFloat(), engine.getDisplay().getSlotOut(slot), juce::Colour(0xff71a2df));
 }
 
 void EffectSlotComponent::resized()
 {
-    auto bounds = getLocalBounds().reduced(6);
+    auto area = getLocalBounds().reduced(8);
+    auto top = area.removeFromTop(24);
+    top.removeFromLeft(28);
+    power.setBounds(top.removeFromRight(40));
+    top.removeFromRight(6);
+    effectButton.setBounds(top);
+    area.removeFromTop(16);
+    auto route = area.removeFromTop(22);
+    source.setBounds(route.removeFromLeft(route.getWidth() / 2 - 3));
+    route.removeFromLeft(6);
+    destination.setBounds(route);
+    area.removeFromTop(7);
 
-    // 1. Header Row 1 (24px): [Title] [Power] [IN Dropdown] [OUT Dropdown]
-    auto row1 = bounds.removeFromTop(24);
-    slotTitle.setBounds(row1.removeFromLeft(48));
-    bypassButton.setBounds(row1.removeFromLeft(36).reduced(1));
-    row1.removeFromLeft(4);
-    inputSourceCombo.setBounds(row1.removeFromLeft(96).reduced(1, 0));
-    row1.removeFromLeft(4);
-    routeCombo.setBounds(row1.reduced(1, 0));
-
-    bounds.removeFromTop(3);
-
-    // 2. Header Row 2 (24px): [Full-Width Type Dropdown]
-    typeCombo.setBounds(bounds.removeFromTop(24).reduced(1, 0));
-
-    bounds.removeFromTop(4); // Gap
-
-    const int selectedId = typeCombo.getSelectedId();
-    const EffectType effType = static_cast<EffectType>(selectedId - 1);
-
-    if (effType == EffectType::Bypass)
+    const int knobHeight = juce::jmin(82, (area.getHeight() - 80) / 2);
+    auto rows = area.removeFromBottom(knobHeight * 2 + 4);
+    area.removeFromBottom(5);
+    inMeter = area.removeFromLeft(5);
+    area.removeFromLeft(4);
+    outMeter = area.removeFromRight(5);
+    area.removeFromRight(4);
+    if (type == EffectType::Bypass)
     {
-        auto midArea = bounds.reduced(8, 6);
-        const int dialH = 68;
-
-        auto leftCell = midArea.removeFromLeft(76);
-        auto lBox = leftCell.withHeight(dialH).withY(midArea.getCentreY() - dialH / 2);
-        inGainLabel.setBounds(lBox.removeFromTop(12));
-        inGainSlider.setBounds(lBox);
-
-        auto rightCell = midArea.removeFromRight(76);
-        auto rBox = rightCell.withHeight(dialH).withY(midArea.getCentreY() - dialH / 2);
-        outGainLabel.setBounds(rBox.removeFromTop(12));
-        outGainSlider.setBounds(rBox);
-
-        passThroughInfoLabel.setBounds(midArea);
+        rows = rows.removeFromBottom(knobHeight);
+        addButton.setBounds(area.withBottom(rows.getY()).withSizeKeepingCentre(150, 34));
+        const int width = rows.getWidth() / 4;
+        knobs[6]->setBounds(rows.removeFromLeft(width));
+        knobs[7]->setBounds(rows.removeFromRight(width));
+        return;
     }
-    else
+    graph.setBounds(area);
+    const int width = rows.getWidth() / 4;
+    auto row = rows.removeFromTop(knobHeight);
+    for (int i = 0; i < 8; ++i)
     {
-        // 3x3 Spacious Grid of Larger Dials
-        // Row 1: In Level, P1, P2
-        // Row 2: P3, P4, P5
-        // Row 3: Mix, Out Level
-        const int totalH = bounds.getHeight();
-        const int rowH = (totalH - 8) / 3;
-        const int colW = bounds.getWidth() / 3;
-
-        auto r1 = bounds.removeFromTop(rowH);
-        bounds.removeFromTop(4);
-        auto r2 = bounds.removeFromTop(rowH);
-        bounds.removeFromTop(4);
-        auto r3 = bounds;
-
-        auto positionTightDial = [](juce::Rectangle<int> cell, juce::Slider& s, juce::Label& l)
+        if (i == 4)
         {
-            l.setBounds(cell.removeFromTop(12));
-            s.setBounds(cell);
-        };
-
-        // Row 1
-        positionTightDial(r1.removeFromLeft(colW), inGainSlider, inGainLabel);
-        positionTightDial(r1.removeFromLeft(colW), p1Slider, p1Label);
-        positionTightDial(r1, p2Slider, p2Label);
-
-        // Row 2
-        positionTightDial(r2.removeFromLeft(colW), p3Slider, p3Label);
-        positionTightDial(r2.removeFromLeft(colW), p4Slider, p4Label);
-        positionTightDial(r2, p5Slider, p5Label);
-
-        // Row 3 (Mix & Out Level centered/spaced)
-        positionTightDial(r3.removeFromLeft(colW), mixSlider, mixLabel);
-        positionTightDial(r3.removeFromLeft(colW), outGainSlider, outGainLabel);
+            rows.removeFromTop(4);
+            row = rows;
+        }
+        knobs[i]->setBounds(row.removeFromLeft(width));
     }
 }

@@ -1,483 +1,379 @@
 #include "TransientSplitEditor.h"
 #include "../TransientSplitProcessor.h"
 
-TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p)
-    : AudioProcessorEditor(&p), processor(p), abBtn(p.getABCompare())
+namespace
+{
+    /** The eight slots, in two rows of four */
+    class RackPage : public juce::Component
+    {
+    public:
+        RackPage(omni::State& s, TransientSplitEngine& e)
+        {
+            for (int i = 0; i < 8; ++i)
+                addAndMakeVisible(slots.add(new EffectSlotComponent(s, e, i)));
+        }
+
+        void resized() override
+        {
+            const int w = (getWidth() - 24) / 4, h = (getHeight() - 8) / 2;
+            for (int i = 0; i < 8; ++i)
+                slots[i]->setBounds((i % 4) * (w + 8), (i / 4) * (h + 8), w, h);
+        }
+
+        juce::OwnedArray<EffectSlotComponent> slots;
+    };
+}
+
+// ----------------------------------------------------------------------------------------------------
+
+void InOutMeter::tick()
+{
+    const bool running = engine.getDisplay().isRunning();
+    const std::array<float, 2> now { running ? engine.getInputMeterLevel() : 0.0f, running ? engine.getOutputMeterLevel() : 0.0f };
+    for (size_t i = 0; i < 2; ++i)
+    {
+        levels[i] = std::max(now[i], levels[i] * 0.85f);
+        peaks[i] = std::max(peaks[i], now[i]);
+    }
+    if (isShowing())
+        repaint();
+}
+
+void InOutMeter::paint(juce::Graphics& g)
+{
+    auto area = getLocalBounds();
+    const int row = area.getHeight() / 2;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        auto r = area.removeFromTop(row);
+        g.setColour(TransientLookAndFeel::textMuted);
+        g.setFont(omni::bold(10.5f));
+        g.drawText(i == 0 ? "IN" : "OUT", r.removeFromLeft(26), juce::Justification::centredLeft);
+        g.setColour(peaks[i] >= 1.0f ? juce::Colour(0xffe16b6b) : TransientLookAndFeel::textBright);
+        g.setFont(omni::plain(11.0f));
+        g.drawText(peaks[i] > 0.001f ? omni::num(omni::toDb(peaks[i]), 1) : juce::String("-inf"), r.removeFromRight(34), juce::Justification::centredRight);
+        omni::meter(g, r.reduced(2, 0).withSizeKeepingCentre(r.getWidth() - 6, 9).toFloat(), levels[i], i == 0 ? juce::Colour(0xff68d590) : juce::Colour(0xff71a2df));
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------
+
+OmniContent::OmniContent(TransientSplitProcessor& p)
+    : processor(p), abButton(p.getABCompare()), meter(p.getEngine()), strip(p.getAPVTS(), p.getEngine())
+{
+    auto& state = p.getAPVTS();
+    auto& engine = p.getEngine();
+
+    undoButton.setTooltip("Undo (Ctrl or Cmd + Z)");
+    redoButton.setTooltip("Redo (Ctrl or Cmd + Shift + Z)");
+    undoButton.onClick = [this] { processor.getUndoManager().undo(); };
+    redoButton.onClick = [this] { processor.getUndoManager().redo(); };
+    previousButton.setTooltip("Previous preset");
+    nextButton.setTooltip("Next preset");
+    saveButton.setTooltip("Save these settings as a preset of your own");
+    importButton.setTooltip("Load a preset from a file");
+    deleteButton.setTooltip("Delete this preset. Only for presets of your own");
+    previousButton.onClick = [this] { stepPreset(-1); };
+    nextButton.onClick = [this] { stepPreset(1); };
+    saveButton.onClick = [this] { savePreset(); };
+    importButton.onClick = [this] { importPreset(); };
+    deleteButton.onClick = [this] { deletePreset(); };
+    presets.setTextWhenNothingSelected("Choose a preset");
+    presets.onChange = [this]
+    {
+        if (const int i = presets.getSelectedId() - 1; i >= 0)
+            processor.getPresetManager().loadPreset(i);
+        shownPreset = processor.getPresetManager().getCurrentPresetName();
+    };
+    for (auto* c : std::initializer_list<juce::Component*> { &undoButton, &redoButton, &abButton, &previousButton, &nextButton, &saveButton, &importButton, &deleteButton, &presets })
+        addAndMakeVisible(c);
+    updatePresetList();
+
+    listen.attach(state, IDs::listen.getParamID(), "Listen: plays one split on its own, before the effects");
+    const int listening = listen.getSelectedId(); // a changed text would lose it
+    listen.changeItemText(1, "Everything");
+    listen.setSelectedId(listening, juce::dontSendNotification);
+    match.attach(state, IDs::loudnessMatch.getParamID(), juce::Colour(0xff5fd1a7), "Loudness match: keeps the result as loud as the input, for a fair comparison");
+    difference.attach(state, IDs::difference.getParamID(), juce::Colour(0xffda68a0), "Plays only what OmniSplit adds or takes away. Silence means nothing changed");
+    limiter.attach(state, IDs::masterLimiter.getParamID(), juce::Colour(0xffe1a551), "Keeps the output below 0 dB");
+    quality.attach(state, IDs::hqDistortion.getParamID(), juce::Colour(0xff63b8de), "High quality: runs the distortion effects at four times the sample rate, for cleaner highs. Uses more CPU");
+    outputs.addItemList({ "Stereo mix", "Attack and Body apart", "Auto (as in the DAW)" }, 1);
+    outputs.attach(state, IDs::outputRoutingMode.getParamID(), "Outputs. Stereo mix: every bus on the main output. Attack and Body apart: on outputs 1 and 2, without effects. Auto: uses the outputs your DAW has switched on");
+
+    balance.attach(state, IDs::masterBalance.getParamID(), &engine, ModDest::Master_Balance);
+    balance.setTextFunctions([](double v)
+    {
+        const int amount = juce::roundToInt(std::abs(v) * 100.0);
+        return amount == 0 ? juce::String("Even") : (v < 0.0 ? "Attack " : "Body ") + juce::String(amount);
+    }, [](const juce::String& t)
+    {
+        const double v = std::abs(t.retainCharacters("0123456789.").getDoubleValue()) * 0.01;
+        return t.trim().startsWithIgnoreCase("a") || t.trim().startsWithChar('-') ? -v : v;
+    });
+    balance.setTooltip("Turns the Attack or the Body down");
+    dryWet.attach(state, IDs::masterDryWet.getParamID(), &engine, ModDest::Master_DryWet);
+    dryWet.setTooltip("How much you hear of the result, against the sound that comes in");
+    gain.attach(state, IDs::masterGain.getParamID(), &engine, ModDest::Master_Gain);
+    gain.setTooltip("Level at the end");
+    for (auto* c : std::initializer_list<juce::Component*> { &listen, &outputs, &match, &difference, &limiter, &quality, &meter, &balance, &dryWet, &gain })
+        addAndMakeVisible(c);
+
+    auto split = std::make_unique<PreProcessorsCombinedComponent>(state, engine);
+    splits = split.get();
+    pages[splitPage] = std::move(split);
+    auto rack = std::make_unique<RackPage>(state, engine);
+    auto routing = std::make_unique<AudioRoutingDiagramComponent>(state, engine);
+    routing->chooseEffect = [r = rack.get()](int slot, juce::Component& button) { r->slots[slot]->chooseEffect(&button); };
+    pages[rackPage] = std::move(rack);
+    pages[routingPage] = std::move(routing);
+    pages[modulatorsPage] = std::make_unique<ModulatorsPanelComponent>(state, engine);
+    pages[matrixPage] = std::make_unique<ModMatrixComponent>(state, engine);
+    static const char* const names[] = { "1   Split", "2   Effects", "3   Routing", "4   Modulators", "5   Mod matrix" };
+    static const char* const help[] = { "Take the sound apart", "Eight effects for the parts", "See and patch how the sound flows", "LFOs, followers, macros and pads", "All connections in one list" };
+    for (int i = 0; i < numPages; ++i)
+    {
+        auto& tab = tabs[static_cast<size_t>(i)];
+        tab.setButtonText(names[i]);
+        tab.setTooltip(help[i]);
+        tab.getProperties().set("isNavTab", true);
+        tab.onClick = [this, i] { show(i); };
+        addAndMakeVisible(tab);
+        addChildComponent(*pages[static_cast<size_t>(i)]);
+    }
+    addAndMakeVisible(strip);
+    addAndMakeVisible(cable);
+    showSource = [this](int source) { show(source <= 16 ? modulatorsPage : splitPage); if (source > 16) splits->show(source <= 18 ? 0 : 1); };
+
+    setSize(width, height);
+    show(splitPage);
+}
+
+void OmniContent::show(int page)
+{
+    for (int i = 0; i < numPages; ++i)
+    {
+        pages[static_cast<size_t>(i)]->setVisible(i == page);
+        tabs[static_cast<size_t>(i)].getProperties().set("isActiveTab", i == page);
+        tabs[static_cast<size_t>(i)].repaint();
+    }
+}
+
+void OmniContent::tick()
+{
+    processor.getEngine().getDisplay().editorTick();
+    if (dragSource != 0)
+        cable.repaint();
+    auto& undo = processor.getUndoManager();
+    undoButton.setEnabled(undo.canUndo());
+    redoButton.setEnabled(undo.canRedo());
+    if (shownPreset != processor.getPresetManager().getCurrentPresetName())
+        updatePresetList();
+}
+
+void OmniContent::updatePresetList()
+{
+    auto& manager = processor.getPresetManager();
+    manager.refreshPresetList();
+    shownPreset = manager.getCurrentPresetName();
+    presets.clear(juce::dontSendNotification);
+    int current = 0;
+    for (const bool factory : { true, false })
+    {
+        bool first = true;
+        for (int i = 0; i < manager.getNumPresets(); ++i)
+        {
+            if (manager.isPresetFactory(i) != factory)
+                continue;
+            if (std::exchange(first, false))
+                presets.addSectionHeading(factory ? "Factory" : "Your own");
+            presets.addItem(manager.getPresetName(i), i + 1);
+            if (manager.getPresetName(i) == shownPreset)
+                current = i + 1;
+        }
+    }
+    presets.setSelectedId(current, juce::dontSendNotification);
+    if (current == 0 && shownPreset.isNotEmpty())
+        presets.setText(shownPreset, juce::dontSendNotification);
+    deleteButton.setEnabled(current > 0 && !manager.isPresetFactory(current - 1));
+}
+
+void OmniContent::stepPreset(int by)
+{
+    const int count = processor.getPresetManager().getNumPresets();
+    if (count == 0)
+        return;
+    const int now = presets.getSelectedId() - 1;
+    processor.getPresetManager().loadPreset(now < 0 ? (by > 0 ? 0 : count - 1) : (now + by + count) % count);
+    updatePresetList();
+}
+
+void OmniContent::savePreset()
+{
+    auto* window = new juce::AlertWindow("Save preset", "Name of the preset:", juce::AlertWindow::NoIcon, this);
+    const int now = presets.getSelectedId() - 1;
+    window->addTextEditor("name", now >= 0 && !processor.getPresetManager().isPresetFactory(now) ? shownPreset : juce::String("My preset"));
+    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    const juce::Component::SafePointer<OmniContent> safe(this);
+    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
+    {
+        const auto name = juce::File::createLegalFileName(window->getTextEditorContents("name").trim());
+        if (safe != nullptr && result == 1 && name.isNotEmpty())
+        {
+            safe->processor.getPresetManager().saveCurrentPresetAs(name, "User");
+            safe->updatePresetList();
+        }
+    }), true);
+}
+
+void OmniContent::importPreset()
+{
+    fileChooser = std::make_unique<juce::FileChooser>("Import a preset", processor.getPresetManager().getPresetsDirectory(), "*.xml");
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser& chooser)
+    {
+        const auto file = chooser.getResult();
+        if (file.existsAsFile() && !processor.getPresetManager().loadPresetFromFile(file))
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Import a preset", "\"" + file.getFileName() + "\" is not an OmniSplit preset.");
+        updatePresetList();
+    });
+}
+
+void OmniContent::deletePreset()
+{
+    const int now = presets.getSelectedId() - 1;
+    if (now < 0 || processor.getPresetManager().isPresetFactory(now))
+        return;
+    const auto name = processor.getPresetManager().getPresetName(now);
+    const juce::Component::SafePointer<OmniContent> safe(this);
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Delete preset", "Delete \"" + name + "\"? This cannot be undone.", "Delete", "Cancel", this,
+        juce::ModalCallbackFunction::create([safe, now, name](int result)
+        {
+            if (safe == nullptr || result != 1 || safe->processor.getPresetManager().getPresetName(now) != name)
+                return;
+            safe->processor.getPresetManager().deletePreset(now);
+            safe->updatePresetList();
+        }));
+}
+
+void OmniContent::paint(juce::Graphics& g)
+{
+    g.fillAll(TransientLookAndFeel::bgDark);
+    g.setColour(TransientLookAndFeel::bgCardHeader);
+    g.fillRect(0, 0, getWidth(), 74);
+    g.setColour(TransientLookAndFeel::borderCol);
+    g.drawHorizontalLine(74, 0.0f, static_cast<float>(getWidth()));
+
+    g.setColour(TransientLookAndFeel::accentTransient);
+    g.setFont(omni::bold(23.0f));
+    g.drawText("OMNISPLIT", 14, 14, 140, 26, juce::Justification::centredLeft);
+    g.setColour(juce::Colour(0xffe1aa58));
+    g.setFont(omni::bold(11.0f));
+    g.drawText("Created by mtyas", 15, 41, 140, 16, juce::Justification::centredLeft);
+    g.setColour(TransientLookAndFeel::textMuted);
+    g.setFont(omni::bold(10.5f));
+    g.drawText("LISTEN", listen.getX() - 48, listen.getY(), 46, listen.getHeight(), juce::Justification::centredLeft);
+    if (match.getToggleState())
+        g.drawText(omni::text(processor.getEngine().getMatchGainDb(), omni::Unit::dB), difference.getRight() + 6, difference.getY(), 60, difference.getHeight(), juce::Justification::centredLeft);
+}
+
+void OmniContent::resized()
+{
+    auto area = getLocalBounds();
+    auto header = area.removeFromTop(74).reduced(12, 0);
+    header.removeFromLeft(146);
+    const auto rows = [&header](int w)
+    {
+        auto r = header.removeFromLeft(w).withSizeKeepingCentre(w, 54);
+        return std::pair { r.removeFromTop(25), r.removeFromBottom(25) };
+    };
+    auto [first, second] = rows(382);
+    previousButton.setBounds(first.removeFromLeft(26));
+    first.removeFromLeft(4);
+    nextButton.setBounds(first.removeFromRight(26));
+    first.removeFromRight(4);
+    presets.setBounds(first);
+    for (auto& [button, w] : std::initializer_list<std::pair<juce::Component*, int>> { { &undoButton, 56 }, { &redoButton, 56 }, { &abButton, 52 } })
+    {
+        button->setBounds(second.removeFromLeft(w));
+        second.removeFromLeft(4);
+    }
+    for (auto& [button, w] : std::initializer_list<std::pair<juce::Component*, int>> { { &deleteButton, 60 }, { &importButton, 62 }, { &saveButton, 54 } })
+    {
+        button->setBounds(second.removeFromRight(w));
+        second.removeFromRight(4);
+    }
+    header.removeFromLeft(18);
+    auto [listenRow, compareRow] = rows(226);
+    listen.setBounds(listenRow.withTrimmedLeft(48));
+    match.setBounds(compareRow.removeFromLeft(66));
+    compareRow.removeFromLeft(4);
+    difference.setBounds(compareRow.removeFromLeft(96));
+    header.removeFromLeft(14);
+
+    auto right = header.removeFromRight(160).withSizeKeepingCentre(160, 54);
+    outputs.setBounds(right.removeFromTop(25));
+    auto switches = right.removeFromBottom(25);
+    quality.setBounds(switches.removeFromRight(44));
+    switches.removeFromRight(4);
+    limiter.setBounds(switches);
+    header.removeFromRight(10);
+    for (auto* knob : { &gain, &dryWet, &balance })
+        knob->setBounds(header.removeFromRight(76).reduced(0, 2));
+    header.removeFromRight(8);
+    meter.setBounds(header.withSizeKeepingCentre(header.getWidth(), 46));
+
+    area.removeFromTop(6);
+    auto bar = area.removeFromTop(32).reduced(10, 0);
+    const int tabWidth = bar.getWidth() / numPages;
+    for (auto& tab : tabs)
+        tab.setBounds(bar.removeFromLeft(tabWidth).reduced(2, 0));
+    area.removeFromTop(8);
+    strip.setBounds(area.removeFromBottom(56).reduced(12, 0).withTrimmedBottom(8));
+    area.removeFromBottom(8);
+    for (auto& page : pages)
+        page->setBounds(area.reduced(12, 0));
+    cable.setBounds(getLocalBounds());
+}
+
+// ----------------------------------------------------------------------------------------------------
+
+TransientSplitEditor::TransientSplitEditor(TransientSplitProcessor& p) : AudioProcessorEditor(&p), processor(p), content(p)
 {
     setLookAndFeel(&lnf);
     setWantsKeyboardFocus(true);
+    addAndMakeVisible(content);
+    p.getEngine().getDisplay().addViewer(1);
 
-    // Title & Branding
-    pluginTitle.setText("OMNISPLIT", juce::dontSendNotification);
-    pluginTitle.setFont(juce::FontOptions(22.0f, juce::Font::bold));
-    pluginTitle.setColour(juce::Label::textColourId, TransientLookAndFeel::accentTransient);
-    addAndMakeVisible(pluginTitle);
-
-    pluginSubtitle.setText("Created by mtyas", juce::dontSendNotification);
-    pluginSubtitle.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    pluginSubtitle.setColour(juce::Label::textColourId, juce::Colour(0xffffa116));
-    addAndMakeVisible(pluginSubtitle);
-
-    // Undo / Redo Buttons
-    undoBtn.onClick = [this]() { processor.getUndoManager().undo(); };
-    redoBtn.onClick = [this]() { processor.getUndoManager().redo(); };
-    addAndMakeVisible(undoBtn);
-    addAndMakeVisible(abBtn);
-    addAndMakeVisible(redoBtn);
-
-    // Preset Controls
-    updatePresetList();
-    presetCombo.onChange = [this]()
-    {
-        const int idx = presetCombo.getSelectedId() - 1;
-        if (idx >= 0)
-            processor.getPresetManager().loadPreset(idx);
-    };
-    addAndMakeVisible(presetCombo);
-
-    prevPresetBtn.onClick = [this]()
-    {
-        int curr = presetCombo.getSelectedId() - 1;
-        if (curr > 0)
-            presetCombo.setSelectedId(curr, juce::sendNotificationAsync);
-    };
-    addAndMakeVisible(prevPresetBtn);
-
-    nextPresetBtn.onClick = [this]()
-    {
-        int curr = presetCombo.getSelectedId() - 1;
-        if (curr < presetCombo.getNumItems() - 1)
-            presetCombo.setSelectedId(curr + 2, juce::sendNotificationAsync);
-    };
-    addAndMakeVisible(nextPresetBtn);
-
-    savePresetBtn.onClick = [this]() { showSavePresetDialog(); };
-    addAndMakeVisible(savePresetBtn);
-
-    loadPresetBtn.onClick = [this]()
-    {
-        activeFileChooser = std::make_unique<juce::FileChooser>(
-            "Import Preset XML", processor.getPresetManager().getPresetsDirectory(), "*.xml");
-        activeFileChooser->launchAsync(
-            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& chooser)
-            {
-                auto file = chooser.getResult();
-                if (file.existsAsFile())
-                {
-                    if (processor.getPresetManager().loadPresetFromFile(file))
-                    {
-                        processor.getPresetManager().refreshPresetList();
-                        updatePresetList();
-                    }
-                }
-            });
-    };
-    addAndMakeVisible(loadPresetBtn);
-
-    deletePresetBtn.onClick = [this]()
-    {
-        const int idx = presetCombo.getSelectedId() - 1;
-        if (idx >= 0 && !processor.getPresetManager().isPresetFactory(idx))
-        {
-            processor.getPresetManager().deletePreset(idx);
-            updatePresetList();
-            presetCombo.setSelectedId(1, juce::sendNotificationAsync);
-        }
-    };
-    addAndMakeVisible(deletePresetBtn);
-
-    // Big Master Dials
-    auto setupMasterDial = [this](juce::Slider& s, juce::Label& l, const juce::String& text, const juce::Colour& col)
-    {
-        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 54, 14);
-        s.getProperties().set("accentColor", col.toString());
-        addAndMakeVisible(s);
-
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-        l.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-        l.setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(l);
-    };
-
-    setupMasterDial(balanceSlider, balanceLabel, "BALANCE", TransientLookAndFeel::accentSplit);
-    setupMasterDial(dryWetSlider, dryWetLabel, "DRY / WET", TransientLookAndFeel::accentTransient);
-    setupMasterDial(outGainSlider, outGainLabel, "OUTPUT", TransientLookAndFeel::accentSustain);
-
-    limiterButton.getProperties().set("accentColor", juce::Colour(0xffff9500).toString());
-    addAndMakeVisible(limiterButton);
-    hqButton.getProperties().set("accentColor", juce::Colour(0xff38bdf8).toString());
-    hqButton.setTooltip("High quality: runs the distortion effects at four times the sample rate, for cleaner highs. Uses more CPU.");
-    addAndMakeVisible(hqButton);
-
-    outputRoutingCombo.addItem("Stereo Mix (2 Ch)", 1);
-    outputRoutingCombo.addItem("Split Direct (4 Ch)", 2);
-    outputRoutingCombo.addItem("Auto (DAW Bus)", 3);
-    outputRoutingCombo.setTooltip("Stereo Mix: every bus on the main output.  Split Direct: Attack on output 1 and Body on output 2, "
-                                  "without effects.  Auto: uses the outputs your DAW has switched on.");
-    addAndMakeVisible(outputRoutingCombo);
-
-    listenLabel.setText("LISTEN", juce::dontSendNotification);
-    listenLabel.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    listenLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-    addAndMakeVisible(listenLabel);
-    if (auto* listen = dynamic_cast<juce::AudioParameterChoice*>(processor.getAPVTS().getParameter(IDs::listen.getParamID())))
-        listenCombo.addItemList(listen->choices, 1);
-    listenCombo.setTooltip("Plays one split on its own, before the effects");
-    addAndMakeVisible(listenCombo);
-
-    matchButton.getProperties().set("accentColor", juce::Colour(0xff34d399).toString());
-    matchButton.setTooltip("Loudness match: keeps the processed sound as loud as the input, for a fair comparison");
-    addAndMakeVisible(matchButton);
-    differenceButton.getProperties().set("accentColor", juce::Colour(0xffec4899).toString());
-    differenceButton.setTooltip("Difference: plays only what OmniSplit adds or takes away. Silence means nothing changed.");
-    addAndMakeVisible(differenceButton);
-    matchLabel.setFont(juce::FontOptions(9.5f));
-    matchLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-    addAndMakeVisible(matchLabel);
-
-    // APVTS Attachments for Master
-    auto& apvts = processor.getAPVTS();
-    balanceAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::masterBalance.getParamID(), balanceSlider);
-    dryWetAttachment        = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::masterDryWet.getParamID(), dryWetSlider);
-    outGainAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, IDs::masterGain.getParamID(), outGainSlider);
-    limiterAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::masterLimiter.getParamID(), limiterButton);
-    outputRoutingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, IDs::outputRoutingMode.getParamID(), outputRoutingCombo);
-    listenAttachment        = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, IDs::listen.getParamID(), listenCombo);
-    hqAttachment            = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::hqDistortion.getParamID(), hqButton);
-    matchAttachment         = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::loudnessMatch.getParamID(), matchButton);
-    differenceAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, IDs::difference.getParamID(), differenceButton);
-
-    // Top Navigation Tabs Setup
-    auto setupNavBtn = [](juce::TextButton& btn, const juce::Colour& accent)
-    {
-        btn.getProperties().set("isNavTab", true);
-        btn.getProperties().set("accentColor", accent.toString());
-    };
-
-    setupNavBtn(preProcTabBtn, juce::Colour(0xffff9900));
-    setupNavBtn(fxRackTabBtn,  TransientLookAndFeel::accentTransient);
-    setupNavBtn(routingTabBtn, juce::Colour(0xff38bdf8));
-    setupNavBtn(modTabBtn,     juce::Colour(0xffa855f7));
-    setupNavBtn(matrixTabBtn,  juce::Colour(0xffec4899));
-
-    preProcTabBtn.onClick = [this]() { setViewTab(EditorViewTab::PreProcessors); };
-    fxRackTabBtn.onClick  = [this]() { setViewTab(EditorViewTab::FxRack); };
-    routingTabBtn.onClick = [this]() { setViewTab(EditorViewTab::RoutingDiagram); };
-    modTabBtn.onClick     = [this]() { setViewTab(EditorViewTab::Modulators); };
-    matrixTabBtn.onClick  = [this]() { setViewTab(EditorViewTab::ModulationMatrix); };
-
-    addAndMakeVisible(preProcTabBtn);
-    addAndMakeVisible(fxRackTabBtn);
-    addAndMakeVisible(routingTabBtn);
-    addAndMakeVisible(modTabBtn);
-    addAndMakeVisible(matrixTabBtn);
-
-    // 1. Pre-Processors Panel (Splitter & 3-Band Filters)
-    preProcessorsPanel = std::make_unique<PreProcessorsCombinedComponent>(apvts, processor.getEngine());
-    addChildComponent(*preProcessorsPanel);
-
-    // 2. 8-Slot Modular FX Rack
-    for (int s = 0; s < 8; ++s)
-    {
-        fxSlots[s] = std::make_unique<EffectSlotComponent>(apvts, processor.getEngine(), s);
-        addChildComponent(*fxSlots[s]);
-    }
-
-    // 3. Audio Routing Diagram
-    routingDiagram = std::make_unique<AudioRoutingDiagramComponent>(apvts, processor.getEngine());
-    addChildComponent(*routingDiagram);
-
-    // 4. Modulators Panel
-    modulatorsPanel = std::make_unique<ModulatorsPanelComponent>(apvts, processor.getEngine());
-    addChildComponent(*modulatorsPanel);
-
-    // 5. Modulation Matrix Panel
-    modMatrixPanel = std::make_unique<ModMatrixComponent>(apvts, processor.getEngine());
-    addChildComponent(*modMatrixPanel);
-
-    // Footer Status
-    statusLabel.setText(juce::String::fromUTF8("OMNISPLIT Multi-Split Modular FX Processor  •  Created by mtyas"), juce::dontSendNotification);
-    statusLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    statusLabel.setColour(juce::Label::textColourId, TransientLookAndFeel::textMuted);
-    statusLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(statusLabel);
-
-    // Default View: Pre-Processors (Tab 1)
-    setViewTab(EditorViewTab::PreProcessors);
-
-    setSize(1320, 860);
-    startTimerHz(30);
+    const int saved = p.editorWidth.load(); // before the limits below change the size
+    const double shape = static_cast<double>(OmniContent::width) / OmniContent::height;
+    setResizable(true, true);
+    getConstrainer()->setFixedAspectRatio(shape);
+    setResizeLimits(OmniContent::width * 6 / 10, OmniContent::height * 6 / 10, OmniContent::width * 2, OmniContent::height * 2);
+    const int w = saved > 0 ? juce::jlimit(OmniContent::width * 6 / 10, OmniContent::width * 2, saved) : OmniContent::width;
+    setSize(w, juce::roundToInt(w / shape));
 }
 
 TransientSplitEditor::~TransientSplitEditor()
 {
-    stopTimer();
+    processor.getEngine().getDisplay().addViewer(-1);
     setLookAndFeel(nullptr);
-}
-
-void TransientSplitEditor::setViewTab(EditorViewTab tab)
-{
-    currentTab = tab;
-
-    preProcTabBtn.getProperties().set("isActiveTab", (tab == EditorViewTab::PreProcessors));
-    fxRackTabBtn.getProperties().set("isActiveTab",  (tab == EditorViewTab::FxRack));
-    routingTabBtn.getProperties().set("isActiveTab", (tab == EditorViewTab::RoutingDiagram));
-    modTabBtn.getProperties().set("isActiveTab",     (tab == EditorViewTab::Modulators));
-    matrixTabBtn.getProperties().set("isActiveTab",  (tab == EditorViewTab::ModulationMatrix));
-
-    preProcTabBtn.repaint();
-    fxRackTabBtn.repaint();
-    routingTabBtn.repaint();
-    modTabBtn.repaint();
-    matrixTabBtn.repaint();
-
-    // Show / hide components
-    if (preProcessorsPanel)
-        preProcessorsPanel->setVisible(tab == EditorViewTab::PreProcessors);
-
-    const bool isRack = (tab == EditorViewTab::FxRack);
-    for (int s = 0; s < 8; ++s)
-    {
-        if (fxSlots[s])
-            fxSlots[s]->setVisible(isRack);
-    }
-
-    if (routingDiagram)
-        routingDiagram->setVisible(tab == EditorViewTab::RoutingDiagram);
-
-    if (modulatorsPanel)
-        modulatorsPanel->setVisible(tab == EditorViewTab::Modulators);
-
-    if (modMatrixPanel)
-        modMatrixPanel->setVisible(tab == EditorViewTab::ModulationMatrix);
-
-    resized();
-}
-
-bool TransientSplitEditor::keyPressed(const juce::KeyPress& key)
-{
-    if (key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown())
-    {
-        if (key.getKeyCode() == 'Z')
-        {
-            if (key.getModifiers().isShiftDown())
-                processor.getUndoManager().redo();
-            else
-                processor.getUndoManager().undo();
-            return true;
-        }
-        if (key.getKeyCode() == 'Y')
-        {
-            processor.getUndoManager().redo();
-            return true;
-        }
-    }
-    return false;
-}
-
-void TransientSplitEditor::updatePresetList()
-{
-    presetCombo.clear(juce::dontSendNotification);
-    auto& pm = processor.getPresetManager();
-    pm.refreshPresetList();
-
-    const int numPresets = pm.getNumPresets();
-    for (int i = 0; i < numPresets; ++i)
-    {
-        const juce::String prefix = pm.isPresetFactory(i) ? "[Factory] " : "[User] ";
-        presetCombo.addItem(prefix + pm.getPresetName(i), i + 1);
-    }
-    presetCombo.setSelectedId(1, juce::dontSendNotification);
-}
-
-void TransientSplitEditor::showSavePresetDialog()
-{
-    auto* window = new juce::AlertWindow("Save User Preset", "Enter a name for the new preset:", juce::AlertWindow::QuestionIcon);
-    window->addTextEditor("presetName", "My Omni Preset", "Preset Name:");
-    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-
-    window->enterModalState(true, juce::ModalCallbackFunction::create(
-        [this, window](int result)
-        {
-            if (result == 1)
-            {
-                auto name = window->getTextEditorContents("presetName");
-                if (name.isNotEmpty())
-                {
-                    processor.getPresetManager().saveCurrentPresetAs(name, "User");
-                    updatePresetList();
-                    presetCombo.setText(name, juce::dontSendNotification);
-                }
-            }
-            delete window;
-        }), true);
-}
-
-void TransientSplitEditor::timerCallback()
-{
-    const float inPk = processor.getEngine().getInputMeterLevel();
-    const float outPk = processor.getEngine().getOutputMeterLevel();
-    const float inDb = (inPk > 1e-5f) ? 20.0f * std::log10(inPk) : -60.0f;
-    const float outDb = (outPk > 1e-5f) ? 20.0f * std::log10(outPk) : -60.0f;
-
-    statusLabel.setText(juce::String::fromUTF8("OMNISPLIT • Created by mtyas  |  In: ") + juce::String(inDb, 1) + " dB  |  Out: " + juce::String(outDb, 1) + " dB", juce::dontSendNotification);
-
-    const float matchDb = processor.getEngine().getMatchGainDb();
-    matchLabel.setText(matchButton.getToggleState() ? (matchDb >= 0.0f ? "+" : "") + juce::String(matchDb, 1) + " dB" : juce::String(),
-                       juce::dontSendNotification);
-}
-
-void TransientSplitEditor::paint(juce::Graphics& g)
-{
-    g.fillAll(TransientLookAndFeel::bgDark);
-
-    // Top Header Background
-    g.setColour(TransientLookAndFeel::bgCardHeader);
-    g.fillRect(0, 0, getWidth(), 64);
-
-    // Header divider line
-    g.setColour(TransientLookAndFeel::borderCol);
-    g.drawHorizontalLine(64, 0.0f, static_cast<float>(getWidth()));
-
-    // Footer divider line
-    g.drawHorizontalLine(getHeight() - 26, 0.0f, static_cast<float>(getWidth()));
 }
 
 void TransientSplitEditor::resized()
 {
-    auto area = getLocalBounds();
+    const float scale = juce::jmin(static_cast<float>(getWidth()) / OmniContent::width, static_cast<float>(getHeight()) / OmniContent::height);
+    content.setTransform(juce::AffineTransform::scale(scale));
+    processor.editorWidth = getWidth();
+}
 
-    // 1. Header Bar (64px)
-    auto header = area.removeFromTop(64).reduced(12, 6);
-
-    auto titleArea = header.removeFromLeft(180);
-    pluginTitle.setBounds(titleArea.removeFromTop(26));
-    pluginSubtitle.setBounds(titleArea.removeFromTop(18));
-
-    header.removeFromLeft(8);
-
-    // Preset & Undo Area
-    auto presetArea = header.removeFromLeft(360);
-    auto pRow1 = presetArea.removeFromTop(24);
-    undoBtn.setBounds(pRow1.removeFromLeft(48));
-    pRow1.removeFromLeft(4);
-    redoBtn.setBounds(pRow1.removeFromLeft(48));
-    pRow1.removeFromLeft(4);
-    abBtn.setBounds(pRow1.removeFromLeft(38));
-    pRow1.removeFromLeft(4);
-    prevPresetBtn.setBounds(pRow1.removeFromLeft(24));
-    pRow1.removeFromLeft(2);
-    nextPresetBtn.setBounds(pRow1.removeFromLeft(24));
-    pRow1.removeFromLeft(4);
-    savePresetBtn.setBounds(pRow1.removeFromLeft(46));
-    pRow1.removeFromLeft(4);
-    loadPresetBtn.setBounds(pRow1.removeFromLeft(54));
-    pRow1.removeFromLeft(4);
-    deletePresetBtn.setBounds(pRow1.removeFromLeft(40));
-
-    presetArea.removeFromTop(4);
-    presetCombo.setBounds(presetArea.removeFromTop(22));
-
-    // Master Controls on the Right
-    auto masterArea = header.removeFromRight(360);
-    const int masterDialW = 68;
-
-    auto m1 = masterArea.removeFromLeft(masterDialW);
-    balanceLabel.setBounds(m1.removeFromBottom(14));
-    balanceSlider.setBounds(m1);
-
-    auto m2 = masterArea.removeFromLeft(masterDialW);
-    dryWetLabel.setBounds(m2.removeFromBottom(14));
-    dryWetSlider.setBounds(m2);
-
-    auto m3 = masterArea.removeFromLeft(masterDialW);
-    outGainLabel.setBounds(m3.removeFromBottom(14));
-    outGainSlider.setBounds(m3);
-
-    masterArea.removeFromLeft(8);
-    auto mRight = masterArea;
-    auto switchRow = mRight.removeFromTop(24);
-    hqButton.setBounds(switchRow.removeFromRight(50));
-    limiterButton.setBounds(switchRow);
-    mRight.removeFromTop(4);
-    outputRoutingCombo.setBounds(mRight.removeFromTop(22));
-
-    // Compare controls between the presets and the master section
-    header.removeFromLeft(16);
-    auto compareArea = header.removeFromLeft(juce::jmin(220, header.getWidth()));
-    auto listenRow = compareArea.removeFromTop(24);
-    listenLabel.setBounds(listenRow.removeFromLeft(48));
-    listenCombo.setBounds(listenRow.reduced(0, 1));
-    compareArea.removeFromTop(4);
-    auto compareRow = compareArea.removeFromTop(22);
-    matchButton.setBounds(compareRow.removeFromLeft(78));
-    differenceButton.setBounds(compareRow.removeFromLeft(64));
-    matchLabel.setBounds(compareRow);
-
-    // 2. Footer (26px)
-    auto footer = area.removeFromBottom(26).reduced(12, 2);
-    statusLabel.setBounds(footer);
-
-    // 3. 5-Tab Navigation Bar (32px)
-    auto tabBar = area.removeFromTop(32).reduced(12, 2);
-    const int tabW = tabBar.getWidth() / 5;
-    preProcTabBtn.setBounds(tabBar.removeFromLeft(tabW).reduced(2, 0));
-    fxRackTabBtn.setBounds(tabBar.removeFromLeft(tabW).reduced(2, 0));
-    routingTabBtn.setBounds(tabBar.removeFromLeft(tabW).reduced(2, 0));
-    modTabBtn.setBounds(tabBar.removeFromLeft(tabW).reduced(2, 0));
-    matrixTabBtn.setBounds(tabBar.reduced(2, 0));
-
-    area.removeFromTop(6); // Gap
-
-    // 4. Viewport Area
-    auto viewArea = area.reduced(12, 4);
-
-    if (currentTab == EditorViewTab::PreProcessors && preProcessorsPanel)
-    {
-        preProcessorsPanel->setBounds(viewArea);
-    }
-    else if (currentTab == EditorViewTab::FxRack)
-    {
-        // 2 Rows of 4 Slots
-        const int rowH = (viewArea.getHeight() - 8) / 2;
-        const int colW = (viewArea.getWidth() - 18) / 4;
-
-        auto row1 = viewArea.removeFromTop(rowH);
-        viewArea.removeFromTop(8);
-        auto row2 = viewArea;
-
-        for (int i = 0; i < 4; ++i)
-        {
-            if (fxSlots[i])
-            {
-                fxSlots[i]->setBounds(row1.removeFromLeft(colW));
-                if (i < 3) row1.removeFromLeft(6);
-            }
-        }
-
-        for (int i = 4; i < 8; ++i)
-        {
-            if (fxSlots[i])
-            {
-                fxSlots[i]->setBounds(row2.removeFromLeft(colW));
-                if (i < 7) row2.removeFromLeft(6);
-            }
-        }
-    }
-    else if (currentTab == EditorViewTab::RoutingDiagram && routingDiagram)
-    {
-        routingDiagram->setBounds(viewArea);
-    }
-    else if (currentTab == EditorViewTab::Modulators && modulatorsPanel)
-    {
-        modulatorsPanel->setBounds(viewArea);
-    }
-    else if (currentTab == EditorViewTab::ModulationMatrix && modMatrixPanel)
-    {
-        modMatrixPanel->setBounds(viewArea);
-    }
+bool TransientSplitEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown())
+        return false;
+    auto& undo = processor.getUndoManager();
+    if (key.getKeyCode() == 'Z')
+        return key.getModifiers().isShiftDown() ? (undo.redo(), true) : (undo.undo(), true);
+    if (key.getKeyCode() == 'Y')
+        return (undo.redo(), true);
+    return false;
 }

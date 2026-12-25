@@ -423,7 +423,7 @@ int CrossModProcessor::getNumPrograms()
 
 int CrossModProcessor::getCurrentProgram()
 {
-    return presetManager.getCurrentPresetIndex();
+    return juce::jmax(0, presetManager.getCurrentPresetIndex());
 }
 
 void CrossModProcessor::setCurrentProgram(int index)
@@ -474,6 +474,9 @@ void CrossModProcessor::getStateInformation(juce::MemoryBlock& destData)
     {
         midiLearnManager.saveToXml(*xml);
         xml->setAttribute("tuning", engine.getTuning().toText());
+        xml->setAttribute("preset", presetManager.getCurrentPresetName());
+        if (const int width = editorWidth.load(); width > 0)
+            xml->setAttribute("editorWidth", width);
         copyXmlToBinary(*xml, destData);
     }
 }
@@ -485,7 +488,12 @@ void CrossModProcessor::setStateInformation(const void* data, int sizeInBytes)
     {
         auto state = juce::ValueTree::fromXml(*xmlState);
         removeMidiMappings(state);
-        state.removeProperty("tuning", nullptr);
+        for (const char* extra : { "tuning", "preset", "editorWidth" })
+            state.removeProperty(extra, nullptr);
+        if (const int width = xmlState->getIntAttribute("editorWidth"); width > 0)
+            editorWidth = width;
+        if (xmlState->hasAttribute("preset"))
+            presetManager.setCurrentPresetName(xmlState->getStringAttribute("preset"));
         ParameterFactory::fillMissing(state, *this);
         engine.getTuning().fromText(xmlState->getStringAttribute("tuning"));
         apvts.replaceState(state);

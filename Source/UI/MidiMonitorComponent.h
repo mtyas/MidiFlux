@@ -1,50 +1,43 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include "../Engine/MidiChainProcessor.h"
-#include <array>
-#include <functional>
+#include "UiTools.h"
+#include <set>
 #include <vector>
 
 namespace MidiFlux
 {
 
-class MidiMonitorComponent : public juce::Component, public juce::SettableTooltipClient, public juce::Timer
+/** Names the notes that come in and go out. A click on it opens a piano roll of the last seconds */
+class MidiMonitorComponent : public juce::Component, public juce::SettableTooltipClient, private Moving
 {
 public:
-    MidiMonitorComponent(MidiChainProcessor& chain);
-    ~MidiMonitorComponent() override;
+    MidiMonitorComponent();
 
-    void paint(juce::Graphics& g) override;
-    void resized() override;
-    void timerCallback() override;
-    void mouseUp(const juce::MouseEvent& e) override;
+    void paint(juce::Graphics&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void add(const std::vector<MidiActivityEvent>&);
+    void clear();
 
-    /** A click switches between the strip and a piano roll of the last seconds */
-    bool isRollShown() const noexcept { return rollShown; }
-    void setRollShown(bool shouldBeShown);
+    bool rollShown = false;
     std::function<void()> onToggleRoll;
 
+    static constexpr int stripHeight = 26, rollHeight = 128;
+
 private:
-    MidiChainProcessor& chainProcessor;
-
-    // Track active pitch states (0.0 to 1.0 glow intensity)
-    std::array<float, 128> inputGlow;
-    std::array<float, 128> outputGlow;
-
     struct RollNote
     {
         int number = 60;
-        bool isOutput = false;
+        bool out = false;
         double start = 0.0, end = -1.0; // seconds; -1 while it sounds
     };
-
-    void addToRoll(const MidiActivityEvent& ev, double now);
-    void paintRoll(juce::Graphics& g);
+    void tick() override;
+    void paintRoll(juce::Graphics&, juce::Rectangle<float>);
 
     static constexpr double rollSeconds = 8.0;
     std::vector<RollNote> roll;
-    bool rollShown = false;
+    std::set<int> held[2];
+    juce::String names[2];
+    int namesAge[2] {};
 };
 
 } // namespace MidiFlux

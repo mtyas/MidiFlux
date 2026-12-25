@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <complex>
 #include <algorithm>
 #include <vector>
 #include "../Parameters/ParameterIDs.h"
@@ -166,7 +167,64 @@ public:
         return std::isfinite(finalOut) ? finalOut : 0.0f;
     }
 
+    /** How loud a quiet tone of this pitch leaves the filter, 1 = unchanged. For the picture of the filter */
+    static float getResponse(FilterModel model, FilterType type, float cutoff, float resonance, double sampleRate, float hz)
+    {
+        using Complex = std::complex<double>;
+        constexpr double pi = 3.141592653589793;
+        const double c = std::clamp(cutoff, 15.0f, std::min(18500.0f, (float) (sampleRate * 0.42)));
+        const double r = std::clamp(resonance, 0.0f, 0.995f);
+        if (model == FilterModel::Comb)
+        {
+            const Complex z = std::polar(1.0, -2.0 * pi * hz / sampleRate);
+            const double damping = type == FilterType::Lowpass24 ? 0.45 : type == FilterType::Lowpass12 ? 0.75 : 1.0;
+            const double amount = 0.3 + 0.68 * r;
+            const Complex echo = (type == FilterType::Highpass12 ? -damping : damping) * std::polar(1.0, -2.0 * pi * hz / std::max(c, (double) lowestComb))
+                                 / (1.0 - (1.0 - damping) * z);
+            return (float) std::abs((1.0 - 0.45 * amount) / (1.0 - amount * echo));
+        }
+        if (model == FilterModel::Vowel)
+        {
+            Formant tones[3];
+            setVowel(tones, (float) c, (float) r, (float) sampleRate);
+            Complex sum = 0.0;
+            for (const auto& f : tones)
+            {
+                const Complex s(0.0, std::tan(pi * std::min(hz / sampleRate, 0.49)) / f.g);
+                sum += s * (double) (f.k * f.level) / (s * s + (double) f.k * s + 1.0);
+            }
+            return (float) (1.6 * std::abs(sum));
+        }
+        const Complex s(0.0, std::tan(pi * hz / (2.0 * sampleRate)) / std::tan(std::clamp(pi * c / (2.0 * sampleRate), 0.0001, 0.85)));
+        if (model == FilterModel::Ladder)
+        {
+            const Complex p = 1.0 + s;
+            const double feedback = 4.2 * r;
+            const Complex all = (1.0 + 0.35 * feedback) / (p * p * p * p + feedback);
+            switch (type)
+            {
+                case FilterType::Lowpass24:  return (float) std::abs(all);
+                case FilterType::Lowpass12:  return (float) std::abs(all * p * p);
+                case FilterType::Bandpass12: return (float) std::abs(2.0 * all * p * p * s);
+                case FilterType::Highpass12: return (float) std::abs(all * p * p * s * s);
+            }
+        }
+        const Complex below = 1.0 / (s * s + 2.0 * (1.0 - r) * s + 1.0);
+        if (model == FilterModel::Notch)
+            return (float) std::abs((s * s + 1.0) * below);
+        switch (type)
+        {
+            case FilterType::Lowpass24:  return (float) std::abs(below / (s * s + (double) k2 * s + 1.0));
+            case FilterType::Lowpass12:  return (float) std::abs(below);
+            case FilterType::Bandpass12: return (float) std::abs(s * below);
+            case FilterType::Highpass12: return (float) std::abs(s * s * below);
+        }
+        return 1.0f;
+    }
+
 private:
+    struct Formant { float g = 0.0f, k = 1.0f, scale = 1.0f, level = 0.0f, s1 = 0.0f, s2 = 0.0f; };
+
     /** Four poles in a row with feedback around all of them */
     float processLadder(float input) noexcept
     {
@@ -237,19 +295,19 @@ private:
         return std::isfinite(out) ? 1.6f * out : 0.0f;
     }
 
-    void updateVowel() noexcept
+    static void setVowel(Formant (&formants)[3], float cutoff, float resonance, float sampleRate) noexcept
     {
         static constexpr float tones[5][3] = { { 325, 700, 2530 }, { 450, 800, 2830 }, { 800, 1150, 2900 }, { 400, 1700, 2600 }, { 290, 2100, 3000 } };
         static constexpr float levels[5][3] = { { 1.0f, 0.4f, 0.10f }, { 1.0f, 0.5f, 0.12f }, { 1.0f, 0.6f, 0.2f }, { 1.0f, 0.5f, 0.35f }, { 1.0f, 0.45f, 0.4f } };
-        const float place = std::clamp(std::log2(currentCutoff / 100.0f) / std::log2(80.0f), 0.0f, 1.0f) * 3.9999f;
+        const float place = std::clamp(std::log2(cutoff / 100.0f) / std::log2(80.0f), 0.0f, 1.0f) * 3.9999f;
         const int vowel = (int) place;
         const float part = place - (float) vowel;
         for (int i = 0; i < 3; ++i)
         {
             auto& f = formants[i];
             const float hz = tones[vowel][i] * std::pow(tones[vowel + 1][i] / tones[vowel][i], part);
-            f.g = std::tan(3.14159265f * std::min(hz / (float) sampleRate, 0.4f));
-            f.k = 1.0f / (4.0f + 14.0f * currentResonance);
+            f.g = std::tan(3.14159265f * std::min(hz / sampleRate, 0.4f));
+            f.k = 1.0f / (4.0f + 14.0f * resonance);
             f.scale = 1.0f / (1.0f + f.g * (f.k + f.g));
             f.level = levels[vowel][i] + (levels[vowel + 1][i] - levels[vowel][i]) * part;
         }
@@ -270,7 +328,7 @@ private:
         k = 2.0f * (1.0f - currentResonance);
 
         if (model == FilterModel::Vowel)
-            updateVowel();
+            setVowel(formants, currentCutoff, currentResonance, (float) sampleRate);
 
         denom1 = 1.0f + g * (k + g);
         denom2 = 1.0f + g * (k2 + g);
@@ -283,7 +341,6 @@ private:
     std::vector<float> combBuffer;
     int combWrite = 0;
     float combDamping = 0.0f;
-    struct Formant { float g = 0.0f, k = 1.0f, scale = 1.0f, level = 0.0f, s1 = 0.0f, s2 = 0.0f; };
     Formant formants[3];
 
     bool coefficientsValid = false;

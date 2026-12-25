@@ -13,6 +13,43 @@
 namespace MidiFlux
 {
 
+/** Everything in the window. It is laid out for at least 1240 x 800 points and scaled to the size of the window */
+class MidiFluxContent : public juce::Component, public juce::DragAndDropContainer, private Moving
+{
+public:
+    static constexpr int width = 1240, height = 800;
+
+    explicit MidiFluxContent(MidiFluxAudioProcessor&);
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed(const juce::KeyPress&) override;
+    bool keyStateChanged(bool isKeyDown) override;
+
+    void undo();
+    void redo();
+    void showPanels(bool timeline, bool roll, bool keyboard);
+
+    HeaderComponent& getHeader() { return header; }
+    RackComponent& getRack() { return rack; }
+    VirtualKeyboardComponent& getKeyboard() { return keyboard; }
+    UndoHistoryManager& getHistory() { return history; }
+
+private:
+    void tick() override;
+    void changed(const juce::String& name = {}) { history.pushState(processor.getChain().getState(), name); }
+
+    MidiFluxAudioProcessor& processor;
+    UndoHistoryManager history;
+    HeaderComponent header;
+    ScaleSequencerComponent timeline;
+    RackComponent rack;
+    MidiMonitorComponent monitor;
+    MidiDragTile dragTile;
+    VirtualKeyboardComponent keyboard;
+    std::vector<MidiActivityEvent> events;
+};
+
 class MidiFluxAudioProcessorEditor : public juce::AudioProcessorEditor
 {
 public:
@@ -22,23 +59,13 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
-    bool keyPressed(const juce::KeyPress& key) override;
+    MidiFluxContent& getContent() { return content; }
 
 private:
     MidiFluxAudioProcessor& audioProcessor;
-    CustomLookAndFeel customLookAndFeel;
-    UndoHistoryManager undoHistory;
-
-    HeaderComponent header;
-    ScaleSequencerComponent scaleSequencer;
-    bool scaleSequencerVisible = false;
-
-    RackComponent rack;
-    MidiMonitorComponent midiMonitor;
-    MidiDragTile midiDragTile;
-    juce::TooltipWindow tooltips{ this, 600 };
-    VirtualKeyboardComponent virtualKeyboard;
-    bool keyboardVisible = true;
+    CustomLookAndFeel look;
+    MidiFluxContent content;
+    juce::TooltipWindow tooltips { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MidiFluxAudioProcessorEditor)
 };

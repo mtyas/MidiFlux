@@ -301,13 +301,17 @@ void MidiChainProcessor::processMidi(juce::MidiBuffer& midiBuffer, BlockContext 
         if (block->getRoutingMode() == RoutingMode::Parallel && i > 0)
         {
             // Parallel routing: processes raw DAW input directly, output merges into chain
+            block->notesIn.add(mainInputBuffer);
             block->processBlock(mainInputBuffer, nextBlockBuffer, ctx);
+            block->notesOut.add(nextBlockBuffer);
             currentChainBuffer.addEvents(nextBlockBuffer, 0, -1, 0);
         }
         else
         {
             // Series routing: processes output of previous module
+            block->notesIn.add(currentChainBuffer);
             block->processBlock(currentChainBuffer, nextBlockBuffer, ctx);
+            block->notesOut.add(nextBlockBuffer);
             currentChainBuffer.swapWith(nextBlockBuffer);
         }
     }
@@ -329,6 +333,12 @@ int MidiChainProcessor::getNumBlocks()
 {
     std::lock_guard<std::recursive_mutex> lock(chainMutex);
     return static_cast<int>(blocks.size());
+}
+
+std::shared_ptr<MidiBlock> MidiChainProcessor::shareBlock(int index) const
+{
+    const std::lock_guard<std::recursive_mutex> lock(chainMutex);
+    return index >= 0 && index < static_cast<int>(blocks.size()) ? blocks[static_cast<size_t>(index)] : nullptr;
 }
 
 MidiBlock* MidiChainProcessor::getBlock(int index)
@@ -387,6 +397,31 @@ void MidiChainProcessor::removeBlock(int index)
             midiLearnManager.remapBlockRemoved(index);
             rackChanged();
         }
+    }
+
+    if (onChainModified)
+        onChainModified();
+}
+
+void MidiChainProcessor::duplicateBlock(int index)
+{
+    const auto original = shareBlock(index);
+    if (original == nullptr)
+        return;
+    std::shared_ptr<MidiBlock> copy = MidiBlockFactory::createBlock(original->getTypeId());
+    if (copy == nullptr)
+        return;
+    copy->prepare(currentSampleRate, currentBlockSize);
+
+    {
+        std::lock_guard<std::recursive_mutex> lock(chainMutex);
+        auto state = original->getState();
+        state.removeProperty("slot", nullptr); // it gets one of its own
+        copy->setState(state);
+        const int at = juce::jlimit(0, static_cast<int>(blocks.size()), index + 1);
+        blocks.insert(blocks.begin() + at, std::move(copy));
+        midiLearnManager.remapBlockInserted(at);
+        rackChanged();
     }
 
     if (onChainModified)
@@ -526,6 +561,7 @@ juce::ValueTree MidiChainProcessor::getState() const
     root.setProperty("scaleType", globalScaleType.load(), nullptr);
     root.setProperty("masterBypassed", masterBypassed.load(), nullptr);
     root.setProperty("randomSeed", randomSeed.load(), nullptr);
+    root.setProperty("presetName", presetName, nullptr);
 
     root.addChild(scaleProgression.getState(), -1, nullptr);
     root.addChild(midiLearnManager.getState(), -1, nullptr);
@@ -552,6 +588,9 @@ void MidiChainProcessor::setState(const juce::ValueTree& vt)
             setMasterBypassed(static_cast<bool>(vt.getProperty("masterBypassed")));
         randomSeed.store(static_cast<int>(vt.getProperty("randomSeed", 0)), std::memory_order_relaxed);
 
+        if (vt.hasProperty("presetName"))
+            setPresetName(vt.getProperty("presetName").toString());
+
         auto seqTree = vt.getChildWithName("ScaleProgression");
         if (seqTree.isValid())
         {
@@ -568,7 +607,7 @@ void MidiChainProcessor::setState(const juce::ValueTree& vt)
         auto blocksTree = vt.getChildWithName("Blocks");
         if (blocksTree.isValid())
         {
-            std::vector<std::unique_ptr<MidiBlock>> newBlocks;
+            std::vector<std::shared_ptr<MidiBlock>> newBlocks;
             for (int i = 0; i < blocksTree.getNumChildren(); ++i)
             {
                 auto child = blocksTree.getChild(i);

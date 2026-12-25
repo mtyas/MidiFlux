@@ -1,14 +1,14 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "../CrossModProcessor.h"
+#include "CrossModTools.h"
 
 /** An envelope to drag into shape, with a dot for every voice that is playing */
 class EnvelopeGraph : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     /** Which envelope: 0 = amp, 1 = filter, 2 = mod */
-    EnvelopeGraph(CrossModProcessor& p, int envelopeToShow, juce::Colour c) : processor(p), envelope(envelopeToShow), colour(c)
+    EnvelopeGraph(CrossModProcessor& p, int envelopeToShow) : processor(p), envelope(envelopeToShow)
     {
         const juce::ParameterID ids[3][4] = {
             { CrossModIDs::ampAttack, CrossModIDs::ampDecay, CrossModIDs::ampSustain, CrossModIDs::ampRelease },
@@ -20,7 +20,7 @@ public:
             attachments[i] = std::make_unique<juce::ParameterAttachment>(*params[i], [this](float) { repaint(); }, &p.getUndoManager());
         }
         setTitle(juce::StringArray { "Amp", "Filter", "Mod" }[envelope] + " envelope");
-        setTooltip("Drag the three points: attack, decay and sustain, release. Double-click one to reset it. The dots are the voices that are playing");
+        setTooltip("Drag the three points: attack, decay and sustain, release (Shift: fine). Double-click one to reset it. The blue dots are the voices that are playing");
         startTimerHz(30);
     }
 
@@ -38,10 +38,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.setColour(juce::Colour(0xff0d1110));
-        g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
-        g.setColour(juce::Colours::white.withAlpha(0.06f));
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 4.0f, 1.0f);
+        cm::Look::drawWell(g, getLocalBounds().toFloat());
 
         const auto area = getArea();
         const float s = sustain();
@@ -68,7 +65,7 @@ public:
         for (int i = 0; i < 3; ++i)
         {
             const float size = i == active ? 9.0f : 6.0f;
-            g.setColour(i == active ? juce::Colours::white : colour);
+            g.setColour(i == active ? cm::Col::text : colour);
             g.fillEllipse(juce::Rectangle<float>(size, size).withCentre(getHandle(i)));
         }
 
@@ -78,7 +75,7 @@ public:
             if (now.state == Envelope::State::Idle)
                 continue;
             const auto dot = juce::Rectangle<float>(5.0f, 5.0f).withCentre({ xOf(now), yOf(now.level) });
-            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.setColour(cm::Col::blue.brighter(0.6f));
             g.fillEllipse(dot);
         }
     }
@@ -91,7 +88,8 @@ public:
         if (e.mods.isPopupMenu())
             return;
         setActive(nearest(e.position));
-        offset = getHandle(active) - e.position;
+        at = getHandle(active);
+        last = e.position;
         dragging = true;
         for (const int p : parametersOf(active))
             attachments[(size_t) p]->beginGesture();
@@ -102,10 +100,11 @@ public:
         if (!dragging)
             return;
         const auto area = getArea();
-        const auto at = e.position + offset;
+        at += (e.position - last) * (e.mods.isShiftDown() ? 0.15f : 1.0f);
+        last = e.position;
         const int stage = active == 2 ? 3 : active;
         const float along = (at.x - startOf(stage)) / (area.getWidth() * share(stage));
-        set(stage, along);
+        set(stage, juce::square(juce::jlimit(0.0f, 1.0f, along)));
         if (active == 1)
             set(2, (area.getBottom() - at.y) / area.getHeight());
     }
@@ -125,7 +124,7 @@ private:
 
     juce::Rectangle<float> getArea() const { return getLocalBounds().toFloat().reduced(7.0f, 8.0f); }
     float sustain() const { return params[2]->convertFrom0to1(params[2]->getValue()); }
-    float width(int stage) const { return getArea().getWidth() * share(stage) * params[(size_t) stage]->getValue(); }
+    float width(int stage) const { return getArea().getWidth() * share(stage) * std::sqrt(params[(size_t) stage]->getValue()); } // so that short times are easy to see and to set
     float hold() const { return getArea().getWidth() * 0.12f; }
     float yOf(float level) const { return getArea().getBottom() - juce::jlimit(0.0f, 1.0f, level) * getArea().getHeight(); }
 
@@ -198,10 +197,10 @@ private:
 
     CrossModProcessor& processor;
     const int envelope;
-    const juce::Colour colour;
+    const juce::Colour colour = cm::Col::amber;
     std::array<juce::RangedAudioParameter*, 4> params {};
     std::array<std::unique_ptr<juce::ParameterAttachment>, 4> attachments;
-    juce::Point<float> offset;
+    juce::Point<float> at, last;
     int active = -1;
     bool dragging = false, wasPlaying = false;
 

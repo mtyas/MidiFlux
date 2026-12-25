@@ -144,6 +144,9 @@ void MidiFluxAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     if (xml != nullptr)
     {
         xml->setAttribute("mpe", chain.isMpe()); // belongs to the controller, so presets leave it alone
+        xml->setAttribute("windowWidth", windowWidth.load());
+        xml->setAttribute("windowHeight", windowHeight.load());
+        xml->setAttribute("windowPanels", windowPanels.load());
         copyXmlToBinary(*xml, destData);
     }
 }
@@ -157,6 +160,9 @@ void MidiFluxAudioProcessor::setStateInformation(const void* data, int sizeInByt
         if (vt.isValid())
         {
             chain.setMpe(xmlState->getBoolAttribute("mpe"));
+            windowWidth = juce::jlimit(744, 2560, xmlState->getIntAttribute("windowWidth", windowWidth));
+            windowHeight = juce::jlimit(480, 1700, xmlState->getIntAttribute("windowHeight", windowHeight));
+            windowPanels = xmlState->getIntAttribute("windowPanels", windowPanels) & 7;
             chain.setState(vt);
             hostParameters.hostHasLoadedState();
         }
