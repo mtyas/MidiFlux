@@ -49,10 +49,10 @@ void InOutMeter::paint(juce::Graphics& g)
         g.setColour(TransientLookAndFeel::textMuted);
         g.setFont(omni::bold(10.5f));
         g.drawText(i == 0 ? "IN" : "OUT", r.removeFromLeft(26), juce::Justification::centredLeft);
-        g.setColour(peaks[i] >= 1.0f ? juce::Colour(0xffff4d4d) : TransientLookAndFeel::textBright);
+        g.setColour(peaks[i] >= 1.0f ? juce::Colour(0xffe16b6b) : TransientLookAndFeel::textBright);
         g.setFont(omni::plain(11.0f));
         g.drawText(peaks[i] > 0.001f ? omni::num(omni::toDb(peaks[i]), 1) : juce::String("-inf"), r.removeFromRight(34), juce::Justification::centredRight);
-        omni::meter(g, r.reduced(2, 0).withSizeKeepingCentre(r.getWidth() - 6, 9).toFloat(), levels[i], i == 0 ? juce::Colour(0xff4ade80) : juce::Colour(0xff60a5fa));
+        omni::meter(g, r.reduced(2, 0).withSizeKeepingCentre(r.getWidth() - 6, 9).toFloat(), levels[i], i == 0 ? juce::Colour(0xff68d590) : juce::Colour(0xff71a2df));
     }
 }
 
@@ -93,10 +93,10 @@ OmniContent::OmniContent(TransientSplitProcessor& p)
     const int listening = listen.getSelectedId(); // a changed text would lose it
     listen.changeItemText(1, "Everything");
     listen.setSelectedId(listening, juce::dontSendNotification);
-    match.attach(state, IDs::loudnessMatch.getParamID(), juce::Colour(0xff34d399), "Loudness match: keeps the result as loud as the input, for a fair comparison");
-    difference.attach(state, IDs::difference.getParamID(), juce::Colour(0xffec4899), "Plays only what OmniSplit adds or takes away. Silence means nothing changed");
-    limiter.attach(state, IDs::masterLimiter.getParamID(), juce::Colour(0xffff9500), "Keeps the output below 0 dB");
-    quality.attach(state, IDs::hqDistortion.getParamID(), juce::Colour(0xff38bdf8), "High quality: runs the distortion effects at four times the sample rate, for cleaner highs. Uses more CPU");
+    match.attach(state, IDs::loudnessMatch.getParamID(), juce::Colour(0xff5fd1a7), "Loudness match: keeps the result as loud as the input, for a fair comparison");
+    difference.attach(state, IDs::difference.getParamID(), juce::Colour(0xffda68a0), "Plays only what OmniSplit adds or takes away. Silence means nothing changed");
+    limiter.attach(state, IDs::masterLimiter.getParamID(), juce::Colour(0xffe1a551), "Keeps the output below 0 dB");
+    quality.attach(state, IDs::hqDistortion.getParamID(), juce::Colour(0xff63b8de), "High quality: runs the distortion effects at four times the sample rate, for cleaner highs. Uses more CPU");
     outputs.addItemList({ "Stereo mix", "Attack and Body apart", "Auto (as in the DAW)" }, 1);
     outputs.attach(state, IDs::outputRoutingMode.getParamID(), "Outputs. Stereo mix: every bus on the main output. Attack and Body apart: on outputs 1 and 2, without effects. Auto: uses the outputs your DAW has switched on");
 
@@ -266,7 +266,7 @@ void OmniContent::paint(juce::Graphics& g)
     g.setColour(TransientLookAndFeel::accentTransient);
     g.setFont(omni::bold(23.0f));
     g.drawText("OMNISPLIT", 14, 14, 140, 26, juce::Justification::centredLeft);
-    g.setColour(juce::Colour(0xffffa116));
+    g.setColour(juce::Colour(0xffe1aa58));
     g.setFont(omni::bold(11.0f));
     g.drawText("Created by mtyas", 15, 41, 140, 16, juce::Justification::centredLeft);
     g.setColour(TransientLookAndFeel::textMuted);

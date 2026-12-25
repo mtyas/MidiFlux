@@ -29,7 +29,7 @@ public:
         addAndMakeVisible(mode);
         modeAttachment = std::make_unique<omni::State::ComboBoxAttachment>(s, IDs::splitMode.getParamID(), mode);
 
-        sidechain.getProperties().set("accentColor", juce::Colour(0xffa855f7).toString());
+        sidechain.getProperties().set("accentColor", juce::Colour(0xffa76dde).toString());
         sidechain.setTooltip("The Transient and the Dynamic splitter follow the plugin's sidechain input instead of the sound itself. Send a track to it in your DAW");
         sidechain.setSize(104, 24);
         addAndMakeVisible(sidechain);
@@ -91,7 +91,7 @@ private:
         for (auto* b : { &stream.solo, &stream.mute })
         {
             b->getProperties().set("isSoloMute", true);
-            b->getProperties().set("accentColor", juce::Colour(b == &stream.solo ? 0xffffdd00 : 0xffff3b30).toString());
+            b->getProperties().set("accentColor", juce::Colour(b == &stream.solo ? 0xffe1ce51 : 0xffe16861).toString());
             b->setTooltip((b == &stream.solo ? "Only " : "Without ") + name);
             addAndMakeVisible(*b);
         }

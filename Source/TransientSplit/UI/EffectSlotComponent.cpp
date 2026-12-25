@@ -8,31 +8,31 @@ juce::Colour EffectSlotComponent::getCategoryColour(EffectType type)
 
     // 1. Dynamics (1..4)
     if (t >= static_cast<int>(EffectType::CompressorVCA) && t <= static_cast<int>(EffectType::Gate))
-        return juce::Colour(0xff10b981); // Emerald Jade
+        return juce::Colour(0xff49b994); // Emerald Jade
 
     // 2. EQ & Filter (5..9)
     if (t >= static_cast<int>(EffectType::EqualizerParametric) && t <= static_cast<int>(EffectType::FilterBandpass))
-        return juce::Colour(0xff06b6d4); // Cyan
+        return juce::Colour(0xff4ebed1); // Cyan
 
     // 3. Distortion & Saturation (10..16)
     if (t >= static_cast<int>(EffectType::DistortionHardClip) && t <= static_cast<int>(EffectType::TapeSat))
-        return juce::Colour(0xfff97316); // Warm Amber / Orange
+        return juce::Colour(0xffdf8f58); // Warm Amber / Orange
 
     // 4. Lo-Fi & Glitch (17..21)
     if (t >= static_cast<int>(EffectType::Bitcrush) && t <= static_cast<int>(EffectType::GlitchGranular))
-        return juce::Colour(0xfff43f5e); // Pink / Rose
+        return juce::Colour(0xffdd657a); // Pink / Rose
 
     // 5. Pitch & Modulation (22..27)
     if (t >= static_cast<int>(EffectType::PitchShifter) && t <= static_cast<int>(EffectType::ModulationTremolo))
-        return juce::Colour(0xff8b5cf6); // Electric Violet
+        return juce::Colour(0xff916fde); // Electric Violet
 
     // 6. Delay (28..30)
     if (t >= static_cast<int>(EffectType::DelayStereo) && t <= static_cast<int>(EffectType::DelayTapeEcho))
-        return juce::Colour(0xffeab308); // Gold / Yellow
+        return juce::Colour(0xffd9b851); // Gold / Yellow
 
     // 7. Reverb (31..35)
     if (t >= static_cast<int>(EffectType::ReverbRoom) && t <= static_cast<int>(EffectType::ReverbShimmer))
-        return juce::Colour(0xff3b82f6); // Ocean Blue
+        return juce::Colour(0xff6492de); // Ocean Blue
 
     return juce::Colour(0xff94a3b8);
 }
@@ -76,7 +76,7 @@ EffectSlotComponent::EffectSlotComponent(omni::State& s, TransientSplitEngine& e
         addChildComponent(knob);
     }
     knobs[5]->setTooltip("How much of the effect you hear against the sound that goes in");
-    for (const auto& [name, id, colour] : { std::tuple("In", "_ingain", 0xff4ade80), std::tuple("Out", "_outgain", 0xff60a5fa) })
+    for (const auto& [name, id, colour] : { std::tuple("In", "_ingain", 0xff68d590), std::tuple("Out", "_outgain", 0xff71a2df) })
     {
         auto* knob = knobs.add(new OmniKnob(name, juce::Colour(static_cast<juce::uint32>(colour)), omni::Unit::dB));
         knob->attach(state, prefix + id);
@@ -236,7 +236,7 @@ void EffectSlotComponent::paint(juce::Graphics& g)
     const auto connection = [&](const omni::ChoiceBox& box, const char* name, bool connected)
     {
         const bool alarm = warn && !connected;
-        g.setColour(alarm ? juce::Colour(0xffffb020) : TransientLookAndFeel::textMuted);
+        g.setColour(alarm ? juce::Colour(0xffe1b25c) : TransientLookAndFeel::textMuted);
         g.setFont(omni::bold(10.0f));
         g.drawText(alarm ? juce::String(name) + "  not connected" : juce::String(name), box.getBounds().translated(3, -13).withHeight(13), juce::Justification::centredLeft);
         if (alarm)
@@ -245,8 +245,8 @@ void EffectSlotComponent::paint(juce::Graphics& g)
     connection(source, "IN FROM", hasInput);
     connection(destination, "OUT TO", hasOutput);
 
-    omni::meter(g, inMeter.toFloat(), engine.getDisplay().getSlotIn(slot), juce::Colour(0xff4ade80));
-    omni::meter(g, outMeter.toFloat(), engine.getDisplay().getSlotOut(slot), juce::Colour(0xff60a5fa));
+    omni::meter(g, inMeter.toFloat(), engine.getDisplay().getSlotIn(slot), juce::Colour(0xff68d590));
+    omni::meter(g, outMeter.toFloat(), engine.getDisplay().getSlotOut(slot), juce::Colour(0xff71a2df));
 }
 
 void EffectSlotComponent::resized()

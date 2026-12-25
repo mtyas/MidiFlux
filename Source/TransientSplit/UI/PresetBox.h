@@ -138,7 +138,7 @@ private:
         ~Browser() override { search.removeKeyListener(&keys); }
 
         juce::Font font(float height) const { return box.getLookAndFeel().getComboBoxFont(box).withHeight(height); }
-        static juce::Colour starColour() { return juce::Colour(0xffffc53d); }
+        static juce::Colour starColour() { return juce::Colour(0xffe1bc65); }
 
         // `target` is the drop-down; the list opens below it, or above where there is more room
         void place(juce::Rectangle<int> target)

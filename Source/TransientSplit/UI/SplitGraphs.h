@@ -275,7 +275,7 @@ private:
 class FilterGraph : public OmniGraph
 {
 public:
-    static constexpr juce::uint32 colours[3] = { 0xff00d4ff, 0xffff9900, 0xffb57bff };
+    static constexpr juce::uint32 colours[3] = { 0xff51c9e1, 0xffe1a751, 0xffa77ae1 };
 
     FilterGraph(omni::State& s, TransientSplitEngine& e, std::array<OmniKnob*, 3> k) : OmniGraph(s), engine(e), knobs(k) {}
 
@@ -436,17 +436,17 @@ protected:
                 const float size = std::hypot(x, y), fit = size > 1.0f ? 1.0f / size : 1.0f;
                 dots.addRectangle(c.x + x * fit * r - 0.8f, c.y - y * fit * r - 0.8f, 1.6f, 1.6f);
             }
-            g.setColour(juce::Colour(0xff38bdf8).withAlpha(0.65f));
+            g.setColour(juce::Colour(0xff63b8de).withAlpha(0.65f));
             g.fillPath(dots);
         }
         if (edit)
         {
-            g.setColour(juce::Colour(0xff38bdf8).withAlpha(0.10f));
+            g.setColour(juce::Colour(0xff63b8de).withAlpha(0.10f));
             g.fillEllipse(c.x - r * width * 0.5f, c.y - r, r * width, r * 2.0f);
-            g.setColour(juce::Colour(0xff38bdf8).withAlpha(0.7f));
+            g.setColour(juce::Colour(0xff63b8de).withAlpha(0.7f));
             g.drawEllipse(c.x - r * width * 0.5f, c.y - r, r * width, r * 2.0f, 1.3f);
             const float a = balance * juce::MathConstants<float>::pi * 0.25f;
-            g.setColour(juce::Colour(0xff818cf8).withAlpha(0.8f));
+            g.setColour(juce::Colour(0xff7c85de).withAlpha(0.8f));
             g.drawLine({ c, { c.x + std::sin(a) * r, c.y - std::cos(a) * r } }, 1.5f);
         }
     }
@@ -459,7 +459,7 @@ protected:
         const float r = radius(), width = value(IDs::midSideWidth), a = value(IDs::midSideBalance) * juce::MathConstants<float>::pi * 0.25f;
         Handle h;
         h.name = "Side width";
-        h.colour = juce::Colour(0xff38bdf8);
+        h.colour = juce::Colour(0xff63b8de);
         h.readout = omni::text(width, omni::Unit::percent);
         h.position = { c.x + r * width * 0.5f, c.y };
         h.params = { parameter(IDs::midSideWidth) };
@@ -467,7 +467,7 @@ protected:
         h.move = [this](juce::Point<float> p) { omni::set(parameter(IDs::midSideWidth), juce::jlimit(0.0f, 2.0f, (p.x - middle().x) / radius() * 2.0f)); };
         handles.push_back(h);
         h.name = "Balance";
-        h.colour = juce::Colour(0xff818cf8);
+        h.colour = juce::Colour(0xff7c85de);
         h.readout = omni::text(value(IDs::midSideBalance), omni::Unit::pan);
         h.position = { c.x + std::sin(a) * r, c.y - std::cos(a) * r };
         h.params = { parameter(IDs::midSideBalance) };
@@ -526,12 +526,12 @@ protected:
             else
                 p.lineTo(x, y);
         }
-        g.setColour(juce::Colour(0xfffbbf24));
+        g.setColour(juce::Colour(0xffdfbb5d));
         g.strokePath(p, juce::PathStrokeType(2.0f));
         p.lineTo(plot.getBottomRight());
         p.lineTo(plot.getBottomLeft());
         p.closeSubPath();
-        g.setColour(juce::Colour(0xfffbbf24).withAlpha(0.14f));
+        g.setColour(juce::Colour(0xffdfbb5d).withAlpha(0.14f));
         g.fillPath(p);
 
         const auto& feed = engine.getDisplay();
@@ -560,7 +560,7 @@ protected:
         h.move = [this](juce::Point<float> p) { omni::set(parameter(IDs::dynSplitThreshold), juce::jmap(p.x, plot.getX(), plot.getRight(), -60.0f, 0.0f)); };
         handles.push_back(h);
         h.name = "Knee";
-        h.colour = juce::Colour(0xfffbbf24);
+        h.colour = juce::Colour(0xffdfbb5d);
         h.readout = omni::text(knee, omni::Unit::dB);
         h.position = { xOf(threshold + knee * 0.5f), plot.getY() };
         h.params = { parameter(IDs::dynSplitKnee) };
@@ -597,7 +597,7 @@ protected:
         }
         harmonic.update(engine.getDisplay(), DisplayFeed::Harmonic);
         noise.update(engine.getDisplay(), DisplayFeed::Noise);
-        const juce::Colour h(0xffb57bff), n(0xff94a3b8);
+        const juce::Colour h(0xffa77ae1), n(0xff94a3b8);
         for (const auto& [s, c] : { std::pair(&noise, n), std::pair(&harmonic, h) })
         {
             g.setColour(c.withAlpha(0.22f));
@@ -652,12 +652,12 @@ protected:
             else
                 p.lineTo(x, y);
         }
-        g.setColour(juce::Colour(0xffb57bff));
+        g.setColour(juce::Colour(0xffa77ae1));
         g.strokePath(p, juce::PathStrokeType(2.0f));
         p.lineTo(plot.getBottomRight());
         p.lineTo(plot.getBottomLeft());
         p.closeSubPath();
-        g.setColour(juce::Colour(0xffb57bff).withAlpha(0.14f));
+        g.setColour(juce::Colour(0xffa77ae1).withAlpha(0.14f));
         g.fillPath(p);
     }
 
@@ -673,7 +673,7 @@ protected:
         h.move = [this](juce::Point<float> p) { omni::set(parameter(IDs::spectralHarmonicSens), juce::jlimit(0.0f, 1.0f, 1.0f - (p.x - plot.getX()) / plot.getWidth() / 0.45f)); };
         handles.push_back(h);
         h.name = "Focus";
-        h.colour = juce::Colour(0xffb57bff);
+        h.colour = juce::Colour(0xffa77ae1);
         h.readout = omni::text(value(IDs::spectralFocus), omni::Unit::percent);
         h.position = { plot.getX() + (start() + 0.5f * (1.0f - start())) * plot.getWidth(), plot.getBottom() - plot.getHeight() * std::pow(0.5f, power()) };
         h.params = { parameter(IDs::spectralFocus) };
@@ -702,7 +702,7 @@ protected:
 
     void draw(juce::Graphics& g) override
     {
-        const juce::Colour inPhase(0xff34d399), spatial(0xfff472b6);
+        const juce::Colour inPhase(0xff5fd1a7), spatial(0xffdd77ac);
         const float line = yOf(value(IDs::phaseSpatialThresh) * 2.0f - 1.0f);
         g.setColour(inPhase.withAlpha(0.07f));
         g.fillRect(plot.withBottom(line));

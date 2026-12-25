@@ -4,9 +4,9 @@
 const juce::Colour TransientLookAndFeel::bgDark           = juce::Colour(0xff0e1117);
 const juce::Colour TransientLookAndFeel::bgCard           = juce::Colour(0xff161b24);
 const juce::Colour TransientLookAndFeel::bgCardHeader     = juce::Colour(0xff1d2330);
-const juce::Colour TransientLookAndFeel::accentTransient  = juce::Colour(0xff00d4ff); // Bright Cyan
-const juce::Colour TransientLookAndFeel::accentSustain    = juce::Colour(0xffff9900); // Warm Orange
-const juce::Colour TransientLookAndFeel::accentSplit      = juce::Colour(0xffa855f7); // Electric Purple
+const juce::Colour TransientLookAndFeel::accentTransient  = juce::Colour(0xff51c9e1); // Bright Cyan
+const juce::Colour TransientLookAndFeel::accentSustain    = juce::Colour(0xffe1a751); // Warm Orange
+const juce::Colour TransientLookAndFeel::accentSplit      = juce::Colour(0xffa76dde); // Electric Purple
 const juce::Colour TransientLookAndFeel::textBright       = juce::Colour(0xfff0f4f8);
 const juce::Colour TransientLookAndFeel::textMuted        = juce::Colour(0xff8a94a6);
 const juce::Colour TransientLookAndFeel::knobTrack        = juce::Colour(0xff252c3a);
@@ -142,7 +142,7 @@ void TransientLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
         g.setColour(state ? activeCol.brighter(0.2f) : activeCol.withAlpha(0.4f));
         g.drawRoundedRectangle(bounds, 4.0f, state ? 1.5f : 1.0f);
 
-        g.setColour(state ? (activeCol == juce::Colour(0xffffdd00) ? juce::Colours::black : textBright) : activeCol.withAlpha(0.7f));
+        g.setColour(state ? (activeCol == juce::Colour(0xffe1ce51) ? juce::Colours::black : textBright) : activeCol.withAlpha(0.7f));
         g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         g.drawFittedText(button.getButtonText(), button.getLocalBounds(), juce::Justification::centred, 1);
     }

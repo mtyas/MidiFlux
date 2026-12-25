@@ -32,7 +32,7 @@ XYPadComponent::XYPadComponent(juce::AudioProcessorValueTreeState& state, Transi
 
     // REC Button
     recButton.setClickingTogglesState(true);
-    recButton.getProperties().set("accentColor", juce::Colour(0xffff3b30).toString());
+    recButton.getProperties().set("accentColor", juce::Colour(0xffe16861).toString());
     recButton.setTooltip("Arms recording: the next movement you draw on the pad is recorded, then loops");
     recButton.onClick = [this]()
     {
@@ -43,7 +43,7 @@ XYPadComponent::XYPadComponent(juce::AudioProcessorValueTreeState& state, Transi
 
     // LOOP Button
     loopButton.setClickingTogglesState(true);
-    loopButton.getProperties().set("accentColor", juce::Colour(0xff00d4ff).toString());
+    loopButton.getProperties().set("accentColor", juce::Colour(0xff51c9e1).toString());
     loopButton.setTooltip("Plays the recorded movement. It is saved with the project and runs with this window closed");
     addAndMakeVisible(loopButton);
 

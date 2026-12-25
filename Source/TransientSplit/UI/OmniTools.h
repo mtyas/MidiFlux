@@ -107,12 +107,12 @@ inline void setOnce(juce::RangedAudioParameter* p, double value)
 
 inline juce::Colour sourceColour(int source)
 {
-    if (source >= 1 && source <= 3)   return juce::Colour(0xff00d4ff); // LFOs
-    if (source >= 4 && source <= 6)   return juce::Colour(0xffffb020); // followers
-    if (source >= 7 && source <= 8)   return juce::Colour(0xffb57bff); // Turing machines
-    if (source >= 9 && source <= 12)  return juce::Colour(0xff4ade80); // macros
-    if (source >= 13 && source <= 16) return juce::Colour(0xfff472b6); // pads
-    return juce::Colour(0xff7dd3fc);                                   // levels of the splits
+    if (source >= 1 && source <= 3)   return juce::Colour(0xff51c9e1); // LFOs
+    if (source >= 4 && source <= 6)   return juce::Colour(0xffe1b25c); // followers
+    if (source >= 7 && source <= 8)   return juce::Colour(0xffa77ae1); // Turing machines
+    if (source >= 9 && source <= 12)  return juce::Colour(0xff68d590); // macros
+    if (source >= 13 && source <= 16) return juce::Colour(0xffdd77ac); // pads
+    return juce::Colour(0xff7bbfe0);                                   // levels of the splits
 }
 
 inline juce::String sourceName(int source)
@@ -126,8 +126,8 @@ inline juce::String sourceName(int source)
 /** The parts a slot can take its sound from, in the order of its menu: 1 is the whole input */
 inline juce::Colour splitColour(int split)
 {
-    static constexpr juce::uint32 colours[] = { 0xffe2e8f0, 0xff00d4ff, 0xffff9900, 0xff00d4ff, 0xffff9900, 0xffb57bff, 0xff60a5fa, 0xff818cf8,
-                                                0xff34d399, 0xffc084fc, 0xfffbbf24, 0xff60a5fa, 0xffb57bff, 0xff94a3b8, 0xff34d399, 0xfff472b6 };
+    static constexpr juce::uint32 colours[] = { 0xffe2e8f0, 0xff51c9e1, 0xffe1a751, 0xff51c9e1, 0xffe1a751, 0xffa77ae1, 0xff71a2df, 0xff7c85de,
+                                                0xff5fd1a7, 0xffae7de0, 0xffdfbb5d, 0xff71a2df, 0xffa77ae1, 0xff94a3b8, 0xff5fd1a7, 0xffdd77ac };
     return juce::Colour(colours[juce::jlimit(1, 16, split) - 1]);
 }
 
@@ -298,7 +298,7 @@ inline void meter(juce::Graphics& g, juce::Rectangle<float> r, float level, juce
         return;
     const bool across = r.getWidth() > r.getHeight();
     const auto lit = across ? r.withWidth(r.getWidth() * amount) : r.withTop(r.getBottom() - r.getHeight() * amount);
-    g.setColour(level >= 1.0f ? juce::Colour(0xffff4d4d) : colour);
+    g.setColour(level >= 1.0f ? juce::Colour(0xffe16b6b) : colour);
     g.fillRoundedRectangle(lit, 2.0f);
 }
 

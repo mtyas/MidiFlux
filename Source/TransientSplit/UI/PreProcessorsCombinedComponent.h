@@ -10,12 +10,12 @@ class PreProcessorsCombinedComponent : public juce::Component
 public:
     PreProcessorsCombinedComponent(omni::State& s, TransientSplitEngine& e)
     {
-        add("Transient", { { 2, 0xff00d4ff }, { 3, 0xffff9900 } }, e, std::make_unique<TransientSplitPanelComponent>(s, e));
-        add("3-band filter", { { 4, 0xff00d4ff }, { 5, 0xffff9900 }, { 6, 0xffb57bff } }, e, std::make_unique<FilterBankPanelComponent>(s, e));
-        add("Mid / side", { { 7, 0xff60a5fa }, { 8, 0xff818cf8 }, { 9, 0xff34d399 }, { 10, 0xffc084fc } }, e, std::make_unique<MidSidePanelComponent>(s, e));
-        add("Dynamic", { { 11, 0xfffbbf24 }, { 12, 0xff60a5fa } }, e, std::make_unique<DynamicSplitterPanelComponent>(s, e));
-        add("Harmonic", { { 13, 0xffb57bff }, { 14, 0xff94a3b8 } }, e, std::make_unique<SpectralHarmonicPanelComponent>(s, e));
-        add("Phase & spatial", { { 15, 0xff34d399 }, { 16, 0xfff472b6 } }, e, std::make_unique<PhaseSpatialPanelComponent>(s, e));
+        add("Transient", { { 2, 0xff51c9e1 }, { 3, 0xffe1a751 } }, e, std::make_unique<TransientSplitPanelComponent>(s, e));
+        add("3-band filter", { { 4, 0xff51c9e1 }, { 5, 0xffe1a751 }, { 6, 0xffa77ae1 } }, e, std::make_unique<FilterBankPanelComponent>(s, e));
+        add("Mid / side", { { 7, 0xff71a2df }, { 8, 0xff7c85de }, { 9, 0xff5fd1a7 }, { 10, 0xffae7de0 } }, e, std::make_unique<MidSidePanelComponent>(s, e));
+        add("Dynamic", { { 11, 0xffdfbb5d }, { 12, 0xff71a2df } }, e, std::make_unique<DynamicSplitterPanelComponent>(s, e));
+        add("Harmonic", { { 13, 0xffa77ae1 }, { 14, 0xff94a3b8 } }, e, std::make_unique<SpectralHarmonicPanelComponent>(s, e));
+        add("Phase & spatial", { { 15, 0xff5fd1a7 }, { 16, 0xffdd77ac } }, e, std::make_unique<PhaseSpatialPanelComponent>(s, e));
         show(0);
     }
 

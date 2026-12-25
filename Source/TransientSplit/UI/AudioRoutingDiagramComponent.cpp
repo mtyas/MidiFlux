@@ -67,8 +67,8 @@ public:
             g.setFont(omni::plain(12.0f));
             g.drawText(!connected ? "Free" : on ? "The sound passes unchanged" : "Off", graph.getBounds(), juce::Justification::centred);
         }
-        omni::meter(g, inMeter.toFloat(), owner.engine.getDisplay().getSlotIn(slot), juce::Colour(0xff4ade80));
-        omni::meter(g, outMeter.toFloat(), owner.engine.getDisplay().getSlotOut(slot), juce::Colour(0xff60a5fa));
+        omni::meter(g, inMeter.toFloat(), owner.engine.getDisplay().getSlotIn(slot), juce::Colour(0xff68d590));
+        omni::meter(g, outMeter.toFloat(), owner.engine.getDisplay().getSlotOut(slot), juce::Colour(0xff71a2df));
     }
 
     void mouseDown(const juce::MouseEvent& e) override { toFront(false); start = getPosition(); juce::ignoreUnused(e); }
@@ -112,7 +112,7 @@ private:
     const int slot;
     juce::TextButton effectButton;
     omni::Switch power;
-    OmniKnob in { "In", juce::Colour(0xff4ade80), omni::Unit::dB }, out { "Out", juce::Colour(0xff60a5fa), omni::Unit::dB };
+    OmniKnob in { "In", juce::Colour(0xff68d590), omni::Unit::dB }, out { "Out", juce::Colour(0xff71a2df), omni::Unit::dB };
     EffectGraph graph;
     EffectType type = EffectType::Bypass;
     bool on = true, ready = false;
@@ -586,7 +586,7 @@ void AudioRoutingDiagramComponent::paintOverChildren(juce::Graphics& g)
         const bool target = dragFrom.exists() && (canConnect(dragFrom, pin) || (moving && pin == moved.to));
         const bool dim = dragFrom.exists() && !target && !(pin == dragFrom);
         const bool focus = pin == hoveredPin || pin == dropOn;
-        const auto colour = target ? juce::Colour(0xff4ade80) : colourOf(pin);
+        const auto colour = target ? juce::Colour(0xff68d590) : colourOf(pin);
         if (target || focus)
         {
             g.setColour(colour.withAlpha(focus ? 0.45f : 0.22f));

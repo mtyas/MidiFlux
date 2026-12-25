@@ -38,8 +38,8 @@ public:
                 addAndMakeVisible(t);
             };
             button(band.power, "isBypassToggle", FilterGraph::colours[b], "Switches filter " + juce::String(b + 1) + " on or off. Off: the sound passes unchanged");
-            button(band.solo, "isSoloMute", 0xffffdd00, "Only filter " + juce::String(b + 1));
-            button(band.mute, "isSoloMute", 0xffff3b30, "Silences filter " + juce::String(b + 1));
+            button(band.solo, "isSoloMute", 0xffe1ce51, "Only filter " + juce::String(b + 1));
+            button(band.mute, "isSoloMute", 0xffe16861, "Silences filter " + juce::String(b + 1));
             band.typeAttachment = std::make_unique<omni::State::ComboBoxAttachment>(s, IDs::getFilterType(b).getParamID(), band.type);
             band.powerAttachment = std::make_unique<omni::State::ButtonAttachment>(s, IDs::getFilterBypass(b).getParamID(), band.power);
             band.soloAttachment = std::make_unique<omni::State::ButtonAttachment>(s, IDs::getFilterSolo(b).getParamID(), band.solo);
