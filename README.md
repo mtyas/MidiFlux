@@ -12,7 +12,7 @@
 > ### ⚡ Quick Action & Links
 > - [📥 **Download Latest Binaries (Windows / macOS / Linux)**](https://github.com/mtyas/MidiFlux/releases/latest)
 > - [📖 **Read Full User Manual (`MANUAL.md`)**](MANUAL.md)
-> - [🎛️ **Studio Ecosystem Routing (Pairs Well With)**](#-pairs-well-with-studio-ecosystem-synergy)
+> - [🎛️ **Studio Ecosystem Routing (Pairs Well With)**](#️-pairs-well-with-studio-ecosystem-synergy)
 > - [🧱 **19 Modular Processing Blocks**](#-19-modular-processing-blocks)
 
 ---
