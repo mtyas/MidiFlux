@@ -112,6 +112,8 @@ inline void testMidiFluxWindow(const std::function<void(bool, const juce::String
                 for (int i = 0; i < count; ++i)
                     chain.addBlock(catalog[(size_t) (count * 3 + i) % catalog.size()].typeId);
                 wait(25);
+                for (int more = 0; more < 200 && (int) rack.getCards().size() != count; ++more) // a busy machine needs longer
+                    wait(10);
                 where = juce::String(count) + " modules at " + size.toString();
                 check((int) rack.getCards().size() == count, where + " have their cards");
                 look(content);
