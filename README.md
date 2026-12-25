@@ -1,7 +1,7 @@
 # 🎹 MidiFlux: Generative Modular MIDI Rack & Harmonic Sequencer
 ### Developed by **mtyas** | VST3 • CLAP • AU • Standalone (Windows / macOS / Linux)
 
-[![Latest Release](https://img.shields.io/github/v/release/mtyas/MidiFlux?color=brightgreen&label=Download%20Release%20v1.0.0)](https://github.com/mtyas/MidiFlux/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/mtyas/MidiFlux?color=brightgreen&label=Download%20Release%20v1.1.0)](https://github.com/mtyas/MidiFlux/releases/latest)
 [![Presets](https://img.shields.io/badge/Presets-19%20Modular%20Blocks-purple.svg)](MANUAL.md#6-the-19-modules)
 [![Format](https://img.shields.io/badge/Formats-VST3_%7C_CLAP_%7C_AU_%7C_Standalone-green.svg)](https://github.com/free-audio/clap)
 [![Tests](https://img.shields.io/badge/Tests-26%20Suites-brightgreen.svg)]()
@@ -137,9 +137,9 @@ Pre-compiled production releases for Windows, macOS, and Linux are available fro
 
 | OS / Platform | Download Package | Included Formats | Architecture |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [📥 **MidiFlux-v1.0.0-Windows.zip**](https://github.com/mtyas/MidiFlux/releases/download/v1.0.0/MidiFlux-v1.0.0-Windows.zip) | VST3, CLAP, Standalone (`MidiFlux.exe`) | x86_64 |
-| **macOS** | [📥 **MidiFlux-v1.0.0-macOS-Universal.zip**](https://github.com/mtyas/MidiFlux/releases/download/v1.0.0/MidiFlux-v1.0.0-macOS-Universal.zip) | VST3, CLAP, AudioUnit (`.component`), Standalone (`MidiFlux.app`) | Universal (Apple Silicon & Intel) |
-| **Linux** | [📥 **MidiFlux-v1.0.0-Linux-x64.zip**](https://github.com/mtyas/MidiFlux/releases/download/v1.0.0/MidiFlux-v1.0.0-Linux-x64.zip) | VST3, CLAP, Standalone | x86_64 |
+| **Windows** | [📥 **MidiFlux-v1.1.0-Windows.zip**](https://github.com/mtyas/MidiFlux/releases/download/v1.1.0/MidiFlux-v1.1.0-Windows.zip) | VST3, CLAP, Standalone (`MidiFlux.exe`) | x86_64 |
+| **macOS** | [📥 **MidiFlux-v1.1.0-macOS-Universal.zip**](https://github.com/mtyas/MidiFlux/releases/download/v1.1.0/MidiFlux-v1.1.0-macOS-Universal.zip) | VST3, CLAP, AudioUnit (`.component`), Standalone (`MidiFlux.app`) | Universal (Apple Silicon & Intel) |
+| **Linux** | [📥 **MidiFlux-v1.1.0-Linux-x64.zip**](https://github.com/mtyas/MidiFlux/releases/download/v1.1.0/MidiFlux-v1.1.0-Linux-x64.zip) | VST3, CLAP, Standalone | x86_64 |
 
 ---
 

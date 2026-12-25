@@ -1,8 +1,10 @@
 name: Build MidiFlux (Windows, macOS, Linux)
 
+# To publish a release: raise the version in CMakeLists.txt, merge, then push a tag like v1.2.3
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
@@ -36,6 +38,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Check that the tag is the plugin's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: .github/scripts/package-release.sh check-tag "$GITHUB_REF_NAME"
 
       - name: Install Linux Dependencies
         if: runner.os == 'Linux'
@@ -145,3 +151,37 @@ jobs:
           path: |
             artifacts-windows
             packaged
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: builds
+
+      - name: Package
+        run: .github/scripts/package-release.sh pack MidiFlux "$GITHUB_REF_NAME" builds release
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Already there when this job is run a second time
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/*.zip --clobber
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" release/*.zip --verify-tag \
+            --title "MidiFlux $GITHUB_REF_NAME" --generate-notes --notes-file - <<NOTES
+          The files are not signed with an Apple or Microsoft certificate.
+          On macOS, run this once on the unzipped folder before copying the plugins:
+          \`xattr -dr com.apple.quarantine ~/Downloads/MidiFlux-$GITHUB_REF_NAME-macOS-Universal\`
+          Windows may show a SmartScreen prompt for the standalone app.
+          NOTES
