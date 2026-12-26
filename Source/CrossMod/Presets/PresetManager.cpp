@@ -4,6 +4,16 @@
 #include <algorithm>
 #include <map>
 
+/** Moves a file to the bin. On Linux, JUCE does so only if there is a bin, and an account that never threw anything away has none yet */
+static bool moveToBin(const juce::File& file)
+{
+   #if JUCE_LINUX
+    if (! juce::File("~/.Trash").isDirectory())
+        juce::File("~/.local/share/Trash/files").createDirectory();
+   #endif
+    return file.moveToTrash();
+}
+
 PresetManager::PresetManager(juce::AudioProcessorValueTreeState& apvtsToUse)
     : apvts(apvtsToUse)
 {
@@ -217,7 +227,7 @@ bool PresetManager::renamePreset(int index, const juce::String& newName)
 
 bool PresetManager::deletePreset(int index)
 {
-    if (!isOwn(index) || !getPreset(index).file.moveToTrash())
+    if (!isOwn(index) || !moveToBin(getPreset(index).file))
         return false;
     currentPresetIndex = -1;
     rescanPresets();
