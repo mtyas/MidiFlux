@@ -16,6 +16,17 @@ public:
         auto* sensitivity = addKnob("Sensitivity", cyan, U::percent, IDs::splitSensitivity, "How small a jump in level already counts as a hit", ModDest::SplitSensitivity);
         auto* threshold = addKnob("Threshold", TransientLookAndFeel::textBright, U::dB, IDs::splitThreshold, "Sounds quieter than this are always Body", ModDest::SplitThreshold);
         addKnob("Lookahead", cyan, U::ms, IDs::splitLookahead, "Sees hits this much earlier, for cleaner starts. Delays the sound by the same time; your DAW makes up for that");
+        auto* balance = addKnob("Attack / Body", TransientLookAndFeel::accentSplit, U::pan, IDs::masterBalance, "", ModDest::Master_Balance);
+        balance->setTextFunctions([](double v)
+        {
+            const int amount = juce::roundToInt(std::abs(v) * 100.0);
+            return amount == 0 ? juce::String("Even") : (v < 0.0 ? "Attack " : "Body ") + juce::String(amount);
+        }, [](const juce::String& t)
+        {
+            const double v = std::abs(t.retainCharacters("0123456789.").getDoubleValue()) * 0.01;
+            return t.trim().startsWithIgnoreCase("a") || t.trim().startsWithChar('-') ? -v : v;
+        });
+        balance->setTooltip("Turns the Attack or the Body down");
 
         setGraphs(std::make_unique<LevelHistoryGraph>(s, e, DisplayFeed::Attack, cyan, "Attack", DisplayFeed::Body, amber, "Body", IDs::splitThreshold, threshold),
                   std::make_unique<HitShapeGraph>(s, attack, release, sensitivity), 0.36f);

@@ -136,13 +136,22 @@ void PresetManager::loadFactoryPreset(const PresetItem& item)
             set(slot + "_dest", on && std::next(place) == used.end() ? 1.0f : 0.0f);
         }
     };
-    connect("transSlot", 0, 2.0f);
-    connect("sustSlot", 4, 3.0f);
+    if (item.paramValues.count("transSlot0_src") == 0) // the later presets bring their own connections
+    {
+        connect("transSlot", 0, 2.0f);
+        connect("sustSlot", 4, 3.0f);
+    }
 }
 
 juce::String PresetManager::getCurrentPresetName() const
 {
-    return apvts.state.getProperty("presetName").toString();
+    // The first eight factory presets used to have a number in front, which older projects still carry
+    const auto name = apvts.state.getProperty("presetName").toString();
+    if (name.length() > 3 && name[0] == '0' && name[1] >= '1' && name[1] <= '8' && name[2] == ' ')
+        for (int i = 0; i < 8; ++i)
+            if (presetList[static_cast<size_t>(i)].name == name.substring(3))
+                return name.substring(3);
+    return name;
 }
 
 bool PresetManager::saveCurrentPresetAs(const juce::String& presetName, const juce::String& category)

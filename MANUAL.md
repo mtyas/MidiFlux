@@ -369,7 +369,7 @@ MidiFlux remembers what it has just played. Drag the **DRAG MIDI** tile into you
 
 ## 8. Presets and projects
 
-- **Find a preset**: click the preset's name and type. A star marks a favourite, and **Favourites** shows only those. A click or the up and down keys load a preset while the list stays open, so that you can try one after the other. Return, a double-click, Escape or a click outside closes it.
+- **Find a preset**: click the preset's name and type. On the left, choose all presets, your favourites (marked with a star), the last ones used, your own or one category; the arrows and **Random** stay within that choice. A click or the up and down keys load a preset while the list stays open, so that you can try one after the other. Return, a double-click, Escape or a click outside closes it.
 - **File** saves the rack as a new preset or over the current one, deletes presets, and brings back the factory presets.
 - **Save to a file** writes a `.midiflux` file that you can give to others or load on another computer.
 - **Your DAW's project** keeps everything: the rack, the timeline, controllers, the window's size and the name of the preset.

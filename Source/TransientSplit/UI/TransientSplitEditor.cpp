@@ -103,22 +103,11 @@ OmniContent::OmniContent(TransientSplitProcessor& p)
     outputs.addItemList({ "Stereo mix", "Attack and Body apart", "Auto (as in the DAW)" }, 1);
     outputs.attach(state, IDs::outputRoutingMode.getParamID(), "Outputs. Stereo mix: every bus on the main output. Attack and Body apart: on outputs 1 and 2, without effects. Auto: uses the outputs your DAW has switched on");
 
-    balance.attach(state, IDs::masterBalance.getParamID(), &engine, ModDest::Master_Balance);
-    balance.setTextFunctions([](double v)
-    {
-        const int amount = juce::roundToInt(std::abs(v) * 100.0);
-        return amount == 0 ? juce::String("Even") : (v < 0.0 ? "Attack " : "Body ") + juce::String(amount);
-    }, [](const juce::String& t)
-    {
-        const double v = std::abs(t.retainCharacters("0123456789.").getDoubleValue()) * 0.01;
-        return t.trim().startsWithIgnoreCase("a") || t.trim().startsWithChar('-') ? -v : v;
-    });
-    balance.setTooltip("Turns the Attack or the Body down");
     dryWet.attach(state, IDs::masterDryWet.getParamID(), &engine, ModDest::Master_DryWet);
     dryWet.setTooltip("How much you hear of the result, against the sound that comes in");
     gain.attach(state, IDs::masterGain.getParamID(), &engine, ModDest::Master_Gain);
     gain.setTooltip("Level at the end");
-    for (auto* c : std::initializer_list<juce::Component*> { &listen, &outputs, &match, &difference, &limiter, &quality, &meter, &balance, &dryWet, &gain })
+    for (auto* c : std::initializer_list<juce::Component*> { &listen, &outputs, &match, &difference, &limiter, &quality, &meter, &dryWet, &gain })
         addAndMakeVisible(c);
 
     auto split = std::make_unique<PreProcessorsCombinedComponent>(state, engine);
@@ -284,7 +273,7 @@ void OmniContent::resized()
         auto r = header.removeFromLeft(w).withSizeKeepingCentre(w, 54);
         return std::pair { r.removeFromTop(25), r.removeFromBottom(25) };
     };
-    auto [first, second] = rows(382);
+    auto [first, second] = rows(436);
     previousButton.setBounds(first.removeFromLeft(26));
     first.removeFromLeft(4);
     nextButton.setBounds(first.removeFromRight(26));
@@ -315,7 +304,7 @@ void OmniContent::resized()
     switches.removeFromRight(4);
     limiter.setBounds(switches);
     header.removeFromRight(10);
-    for (auto* knob : { &gain, &dryWet, &balance })
+    for (auto* knob : { &gain, &dryWet })
         knob->setBounds(header.removeFromRight(76).reduced(0, 2));
     header.removeFromRight(8);
     meter.setBounds(header.withSizeKeepingCentre(header.getWidth(), 46));

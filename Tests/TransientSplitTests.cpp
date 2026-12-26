@@ -586,11 +586,18 @@ void testFactoryPresetsIntegrity()
     assert(!presets.empty());
     assert(presets.size() >= 8);
 
+    std::map<juce::String, int> categories;
+    juce::StringArray names;
     for (const auto& p : presets)
     {
         assert(p.name.isNotEmpty());
         assert(p.category.isNotEmpty());
+        assert(!names.contains(p.name)); // projects remember a preset by its name
+        names.add(p.name);
+        ++categories[p.category];
     }
+    for (const auto& [category, count] : categories)
+        assert(count >= 3);
 
     std::cout << "PASSED! (Found " << presets.size() << " presets)" << std::endl;
 }
@@ -1384,7 +1391,23 @@ void testFactoryPresetsAndEditor()
                 assert(editor->createComponentSnapshot(editor->getLocalBounds()).isValid());
             }
     }
-    assert(tested == 8);
+    assert(tested == static_cast<int>(FactoryPresets::getPresets().size()));
+
+    // Every setting in a preset belongs to a parameter
+    const juce::StringArray named { "splitAttack", "splitRelease", "splitSensitivity", "splitThreshold", "splitMode", "transientGain", "sustainGain", "masterBalance", "masterDryWet", "masterGain", "masterLimiter" };
+    for (const auto& preset : FactoryPresets::getPresets())
+        for (const auto& [id, value] : preset.paramValues)
+        {
+            auto* parameter = plugin.getAPVTS().getParameter(id);
+            assert(parameter != nullptr || named.contains(id));
+            assert(parameter == nullptr || parameter->getNormalisableRange().getRange().expanded(0.001f).contains(value));
+        }
+
+    // Projects from before the numbers went still show which preset they use
+    plugin.getAPVTS().state.setProperty("presetName", "02 Punchy Drums", nullptr);
+    assert(presets.getCurrentPresetName() == "Punchy Drums");
+    plugin.getAPVTS().state.setProperty("presetName", "02 My Own", nullptr);
+    assert(presets.getCurrentPresetName() == "02 My Own");
 
     // The size of the window is part of the project
     plugin.editorWidth = 1584;
