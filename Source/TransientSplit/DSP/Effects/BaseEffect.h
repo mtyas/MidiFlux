@@ -101,6 +101,28 @@ struct TempoSyncHelper
     }
 };
 
+/** Removes the constant offset an asymmetric distortion adds: a 5 Hz high-pass, in double precision
+    because at oversampled rates its coefficient is tiny. */
+class DcBlocker
+{
+public:
+    void prepare(double sampleRate) noexcept
+    {
+        coeff = 1.0 - std::exp(-6.283185307179586 * 5.0 / std::max(1000.0, sampleRate));
+        reset();
+    }
+    void reset() noexcept { offset = 0.0; }
+    float process(float in) noexcept
+    {
+        offset += coeff * (in - offset);
+        return static_cast<float>(in - offset);
+    }
+
+private:
+    double coeff = 0.00065;
+    double offset = 0.0;
+};
+
 class BaseEffect
 {
 public:

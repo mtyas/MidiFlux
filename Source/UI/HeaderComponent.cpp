@@ -49,8 +49,19 @@ HeaderComponent::HeaderComponent(MidiChainProcessor& c, UndoHistoryManager& h) :
     setUpButton(timeline, "Timeline", "Shows the timeline, which changes the key along your song");
 
     presets.setTitle("Preset");
-    presets.setTooltip("Opens the list of presets, where you can search and mark favourites");
+    presets.setTooltip("Opens the preset browser, with categories, favourites and search");
     presets.setWantsKeyboardFocus(false);
+    const auto known = [](int id) { return id > 0 && id <= (int) PresetManager::getPresets().size(); };
+    presets.isOwn = [known](int id) { return known(id) && !PresetManager::getPresets()[(size_t) id - 1].isFactory; };
+    presets.describe = [known](int id) { return known(id) ? PresetManager::getPresets()[(size_t) id - 1].description : juce::String(); };
+    presets.rename = [this, known](int id, const juce::String& name)
+    {
+        const bool current = known(id) && PresetManager::getPresets()[(size_t) id - 1].name == chain.getPresetName();
+        if (PresetManager::renamePreset(id - 1, name) && current)
+            chain.setPresetName(name.trim());
+        listPresets();
+    };
+    presets.remove = [this](int id) { PresetManager::deletePreset(id - 1); listPresets(); };
     addAndMakeVisible(presets);
     previous.onClick = [this] { stepPreset(-1); };
     next.onClick = [this] { stepPreset(1); };
@@ -109,20 +120,25 @@ void HeaderComponent::listPresets()
 {
     presets.clear(juce::dontSendNotification);
     const auto& all = PresetManager::getPresets();
-    for (int i = 0; i < (int) all.size(); ++i)
-        presets.addItem(all[(size_t) i].name, i + 1);
+    juce::StringArray categories; // the plugin's own first
+    for (const bool factory : { true, false })
+        for (const auto& p : all)
+            if (p.isFactory == factory)
+                categories.addIfNotAlreadyThere(p.category);
+    for (const auto& category : categories)
+    {
+        presets.addSectionHeading(category);
+        for (int i = 0; i < (int) all.size(); ++i)
+            if (all[(size_t) i].category == category)
+                presets.addItem(all[(size_t) i].name, i + 1);
+    }
     presets.onChange = [this] { if (presets.getSelectedId() > 0) choosePreset(presets.getSelectedId() - 1); };
     showPresetName();
 }
 
 int HeaderComponent::findPreset() const
 {
-    const auto& all = PresetManager::getPresets();
-    const auto name = chain.getPresetName();
-    for (int i = 0; i < (int) all.size(); ++i)
-        if (all[(size_t) i].name == name)
-            return i;
-    return -1;
+    return PresetManager::find(chain.getPresetName());
 }
 
 void HeaderComponent::showPresetName()
@@ -145,11 +161,7 @@ void HeaderComponent::choosePreset(int index)
 
 void HeaderComponent::stepPreset(int by)
 {
-    if (const int count = (int) PresetManager::getPresets().size(); count > 0)
-    {
-        const int now = findPreset();
-        choosePreset(now < 0 ? (by > 0 ? 0 : count - 1) : (now + by + count) % count);
-    }
+    presets.step(by);
 }
 
 void HeaderComponent::showPresetMenu()
@@ -172,6 +184,7 @@ void HeaderComponent::showPresetMenu()
         PresetManager::deletePreset(index);
         safe->listPresets();
     });
+    menu.addItem("Random preset", [safe] { if (safe != nullptr) safe->presets.loadRandom(); });
     menu.addSeparator();
     menu.addItem(juce::String::fromUTF8("Save to a file\xe2\x80\xa6"), then(&HeaderComponent::savePresetFile));
     menu.addItem(juce::String::fromUTF8("Load from a file\xe2\x80\xa6"), then(&HeaderComponent::loadPresetFile));
@@ -189,23 +202,21 @@ void HeaderComponent::showPresetMenu()
 
 void HeaderComponent::askForName()
 {
-    auto* window = new juce::AlertWindow("Save preset", "Name of the preset:", juce::MessageBoxIconType::NoIcon, this);
-    window->setLookAndFeel(&getLookAndFeel());
-    window->addTextEditor("name", "My preset");
-    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    const juce::Component::SafePointer<HeaderComponent> safe(this);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
-    {
-        const std::unique_ptr<juce::AlertWindow> gone(window);
-        const auto name = window->getTextEditorContents("name").trim();
-        window->setLookAndFeel(nullptr);
-        if (result != 1 || name.isEmpty() || safe == nullptr)
-            return;
-        safe->chain.setPresetName(name);
-        PresetManager::addPreset(name, safe->chain.getState());
-        safe->listPresets();
-    }));
+    const int index = findPreset();
+    const auto& all = PresetManager::getPresets();
+    const bool own = index >= 0 && !all[(size_t) index].isFactory;
+    juce::StringArray categories { "My presets" };
+    for (const auto& p : all)
+        if (!p.isFactory)
+            categories.addIfNotAlreadyThere(p.category);
+    PresetBox::askToSave(*this, own ? all[(size_t) index].name : juce::String("My preset"), categories, own ? all[(size_t) index].category : categories[0],
+                         [](const juce::String& name, const juce::String&) { return PresetManager::find(name) >= 0; },
+                         [this](const juce::String& name, const juce::String& category)
+                         {
+                             chain.setPresetName(name);
+                             PresetManager::addPreset(name, chain.getState(), category.isNotEmpty() ? category : juce::String("My presets"));
+                             listPresets();
+                         });
 }
 
 void HeaderComponent::savePresetFile()

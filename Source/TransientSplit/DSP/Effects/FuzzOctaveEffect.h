@@ -15,6 +15,8 @@ public:
     void prepare(double sampleRate, int maxBlockSize) override
     {
         currentSampleRate = std::max(1000.0, sampleRate);
+        blockL.prepare(currentSampleRate);
+        blockR.prepare(currentSampleRate);
         reset();
     }
 
@@ -22,6 +24,8 @@ public:
     {
         toneL = 0.0f;
         toneR = 0.0f;
+        blockL.reset();
+        blockR.reset();
     }
 
     void setParameters(float p1, float p2, float p3, float p4, float p5, float mix) override
@@ -43,6 +47,7 @@ public:
         outLevel = 0.2f + std::clamp(p5, 0.0f, 1.0f) * 1.3f;
 
         wetMix = std::clamp(mix, 0.0f, 1.0f);
+        rest = shape(0.0f);
     }
 
     void process(float* bufferL, float* bufferR, int numSamples) override
@@ -54,20 +59,14 @@ public:
             const float dryL = bufferL[i];
             const float dryR = bufferR ? bufferR[i] : dryL;
 
-            auto processOct = [this](float in, float& tState) -> float
+            auto processOct = [this](float in, float& tState, DcBlocker& block) -> float
             {
-                float driven = in * fuzzGain;
-                float fund = std::tanh(driven);
-                float oct = std::abs(driven) * (1.0f + rectifySharpness * 0.4f) - 0.7f;
-                oct = std::tanh(oct);
-
-                float mixed = (fund * (1.0f - octaveBlend) + oct * octaveBlend) * outLevel;
-                tState += toneCoeff * (mixed - tState);
+                tState += toneCoeff * (block.process(shape(in) - rest) - tState);
                 return tState;
             };
 
-            const float wetL = processOct(dryL, toneL);
-            const float wetR = processOct(dryR, toneR);
+            const float wetL = processOct(dryL, toneL, blockL);
+            const float wetR = processOct(dryR, toneR, blockR);
 
             bufferL[i] = dryL * (1.0f - wetMix) + wetL * wetMix;
             if (bufferR)
@@ -76,6 +75,15 @@ public:
     }
 
 private:
+    float shape(float in) const noexcept
+    {
+        const float driven = in * fuzzGain;
+        const float fund = std::tanh(driven);
+        const float oct = std::tanh(std::abs(driven) * (1.0f + rectifySharpness * 0.4f) - 0.7f);
+        return (fund * (1.0f - octaveBlend) + oct * octaveBlend) * outLevel;
+    }
+
+    float rest = 0.0f; // what the rectifier gives for silence
     float fuzzGain = 15.0f;
     float octaveBlend = 0.5f;
     float toneCoeff = 0.8f;
@@ -85,4 +93,6 @@ private:
 
     float toneL = 0.0f;
     float toneR = 0.0f;
+
+    DcBlocker blockL, blockR;
 };

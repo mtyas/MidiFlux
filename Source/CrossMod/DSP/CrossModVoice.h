@@ -75,6 +75,12 @@ public:
         targetMidiNote = (float)midiNote;
         if (!isLegato || !ampEnv.isActive())
         {
+            if (!ampEnv.isActive())
+            {
+                // They stood still since the voice fell silent: a new note starts from the bottom
+                filterEnv.reset();
+                modEnv.reset();
+            }
             ampEnv.noteOn(velocity);
             filterEnv.noteOn(velocity);
             modEnv.noteOn(velocity);
@@ -111,6 +117,8 @@ public:
 
     void noteOff()
     {
+        if (ampEnv.isActive() && ampEnv.getState() != Envelope::State::Release)
+            releasedFrom = std::max(1.0e-4f, ampEnv.getCurrentLevel());
         isHeld = false;
         ampEnv.noteOff();
         filterEnv.noteOff();
@@ -124,6 +132,7 @@ public:
 
     int getActiveMidiNote() const { return activeMidiNoteNumber; }
     int getChannel() const noexcept { return channel; }
+    bool isKeyDown() const noexcept { return isHeld && ampEnv.isActive(); }
 
     /** The key's own bend, pressure and slide. They stay where they were once the key is up,
         as its channel may already play another note. */
@@ -150,8 +159,21 @@ public:
         modEnv.setParameters(modA, modD, modS, modR);
     }
 
-    void setInterVoiceInput(float oscCoupling, float filterCoupling = 0.0f, float ringCoupling = 0.0f)
+    /** How much this voice may still act on the others: all of it while its key is down, then less and less as it dies away */
+    float getPresence() const noexcept
     {
+        switch (ampEnv.getState())
+        {
+            case Envelope::State::Idle:    return 0.0f;
+            case Envelope::State::Release: return std::min(1.0f, ampEnv.getCurrentLevel() / releasedFrom);
+            default:                       return 1.0f;
+        }
+    }
+
+    /** ringAmount: how much of the dry sound the ring modulation may replace; it goes as the voice that drives it goes */
+    void setInterVoiceInput(float oscCoupling, float filterCoupling = 0.0f, float ringCoupling = 0.0f, float ringAmount = 0.0f)
+    {
+        targetInterVoiceRingAmount = ringAmount;
         targetInterVoiceInput = oscCoupling;
         targetInterVoiceFilterInput = filterCoupling;
         targetInterVoiceRingInput = ringCoupling;
@@ -246,6 +268,8 @@ public:
             targetInterVoiceFilterInput = 0.0f;
             interVoiceRingInput = 0.0f;
             targetInterVoiceRingInput = 0.0f;
+            interVoiceRingAmount = 0.0f;
+            targetInterVoiceRingAmount = 0.0f;
             outL = 0.0f;
             outR = 0.0f;
             return;
@@ -255,6 +279,7 @@ public:
         interVoiceInput += 0.08f * (targetInterVoiceInput - interVoiceInput);
         interVoiceFilterInput += 0.08f * (targetInterVoiceFilterInput - interVoiceFilterInput);
         interVoiceRingInput += 0.08f * (targetInterVoiceRingInput - interVoiceRingInput);
+        interVoiceRingAmount += 0.08f * (targetInterVoiceRingAmount - interVoiceRingAmount);
 
         // 1. Independent Portamento / Glide in pitch for Osc 1 and Osc 2
         float effGlide1 = std::clamp(glideTime1Base + offsets.osc1Glide, 0.0f, 2.5f);
@@ -321,7 +346,7 @@ public:
         }
 
         // Sub Oscillator generation (isolated from cross-mod path)
-        float subSemi = tuned(currentMidiNote1) - (subOscOctave == SubOscOctave::OctaveMinus1 ? 12.0f : 24.0f) + pitchBendSemitones;
+        float subSemi = tuned(currentMidiNote1) + getSemitones(subOscOctave) + pitchBendSemitones;
         float subFreq = subPitch.get(subSemi, noteToHz);
         subFreq = std::clamp(subFreq, 2.0f, 20000.0f);
         float subPhaseInc = (twoPi * subFreq) / (float)sampleRate;
@@ -449,10 +474,10 @@ public:
                 }
             }
 
-            if (std::abs(interVoiceRingInput) > 1e-5f)
+            if (interVoiceRingAmount > 1e-5f)
             {
                 float boundedRingMod = std::clamp(interVoiceRingInput, -1.0f, 1.0f);
-                float rAmt = std::clamp(voiceCrossModDepthBase + offsets.voiceCrossMod, 0.0f, 1.0f);
+                float rAmt = std::clamp(voiceCrossModDepthBase + offsets.voiceCrossMod, 0.0f, 1.0f) * interVoiceRingAmount;
                 currentOsc1 = (1.0f - rAmt) * currentOsc1 + rAmt * (currentOsc1 * boundedRingMod);
             }
 
@@ -646,5 +671,8 @@ private:
     float targetInterVoiceFilterInput = 0.0f;
     float interVoiceRingInput = 0.0f;
     float targetInterVoiceRingInput = 0.0f;
+    float interVoiceRingAmount = 0.0f;
+    float targetInterVoiceRingAmount = 0.0f;
+    float releasedFrom = 1.0f;
 };
 

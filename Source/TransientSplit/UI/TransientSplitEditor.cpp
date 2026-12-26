@@ -66,7 +66,7 @@ OmniContent::OmniContent(TransientSplitProcessor& p)
 
     undoButton.setTooltip("Undo (Ctrl or Cmd + Z)");
     redoButton.setTooltip("Redo (Ctrl or Cmd + Shift + Z)");
-    undoButton.onClick = [this] { processor.getUndoManager().undo(); };
+    undoButton.onClick = [this] { processor.undoLastChange(); };
     redoButton.onClick = [this] { processor.getUndoManager().redo(); };
     previousButton.setTooltip("Previous preset");
     nextButton.setTooltip("Next preset");
@@ -79,6 +79,9 @@ OmniContent::OmniContent(TransientSplitProcessor& p)
     importButton.onClick = [this] { importPreset(); };
     deleteButton.onClick = [this] { deletePreset(); };
     presets.setTextWhenNothingSelected("Choose a preset");
+    presets.isOwn = [this](int id) { return id > 0 && id <= processor.getPresetManager().getNumPresets() && !processor.getPresetManager().isPresetFactory(id - 1); };
+    presets.rename = [this](int id, const juce::String& name) { processor.getPresetManager().renamePreset(id - 1, name); updatePresetList(); };
+    presets.remove = [this](int id) { processor.getPresetManager().deletePreset(id - 1); updatePresetList(); };
     presets.onChange = [this]
     {
         if (const int i = presets.getSelectedId() - 1; i >= 0)
@@ -100,22 +103,11 @@ OmniContent::OmniContent(TransientSplitProcessor& p)
     outputs.addItemList({ "Stereo mix", "Attack and Body apart", "Auto (as in the DAW)" }, 1);
     outputs.attach(state, IDs::outputRoutingMode.getParamID(), "Outputs. Stereo mix: every bus on the main output. Attack and Body apart: on outputs 1 and 2, without effects. Auto: uses the outputs your DAW has switched on");
 
-    balance.attach(state, IDs::masterBalance.getParamID(), &engine, ModDest::Master_Balance);
-    balance.setTextFunctions([](double v)
-    {
-        const int amount = juce::roundToInt(std::abs(v) * 100.0);
-        return amount == 0 ? juce::String("Even") : (v < 0.0 ? "Attack " : "Body ") + juce::String(amount);
-    }, [](const juce::String& t)
-    {
-        const double v = std::abs(t.retainCharacters("0123456789.").getDoubleValue()) * 0.01;
-        return t.trim().startsWithIgnoreCase("a") || t.trim().startsWithChar('-') ? -v : v;
-    });
-    balance.setTooltip("Turns the Attack or the Body down");
     dryWet.attach(state, IDs::masterDryWet.getParamID(), &engine, ModDest::Master_DryWet);
     dryWet.setTooltip("How much you hear of the result, against the sound that comes in");
     gain.attach(state, IDs::masterGain.getParamID(), &engine, ModDest::Master_Gain);
     gain.setTooltip("Level at the end");
-    for (auto* c : std::initializer_list<juce::Component*> { &listen, &outputs, &match, &difference, &limiter, &quality, &meter, &balance, &dryWet, &gain })
+    for (auto* c : std::initializer_list<juce::Component*> { &listen, &outputs, &match, &difference, &limiter, &quality, &meter, &dryWet, &gain })
         addAndMakeVisible(c);
 
     auto split = std::make_unique<PreProcessorsCombinedComponent>(state, engine);
@@ -177,15 +169,16 @@ void OmniContent::updatePresetList()
     shownPreset = manager.getCurrentPresetName();
     presets.clear(juce::dontSendNotification);
     int current = 0;
-    for (const bool factory : { true, false })
+    juce::StringArray categories; // the plugin's own first, then the user's
+    for (int i = 0; i < manager.getNumPresets(); ++i)
+        categories.addIfNotAlreadyThere(manager.getPresetCategory(i));
+    for (const auto& category : categories)
     {
-        bool first = true;
+        presets.addSectionHeading(category == "User" ? "My presets" : category);
         for (int i = 0; i < manager.getNumPresets(); ++i)
         {
-            if (manager.isPresetFactory(i) != factory)
+            if (manager.getPresetCategory(i) != category)
                 continue;
-            if (std::exchange(first, false))
-                presets.addSectionHeading(factory ? "Factory" : "Your own");
             presets.addItem(manager.getPresetName(i), i + 1);
             if (manager.getPresetName(i) == shownPreset)
                 current = i + 1;
@@ -199,31 +192,25 @@ void OmniContent::updatePresetList()
 
 void OmniContent::stepPreset(int by)
 {
-    const int count = processor.getPresetManager().getNumPresets();
-    if (count == 0)
-        return;
-    const int now = presets.getSelectedId() - 1;
-    processor.getPresetManager().loadPreset(now < 0 ? (by > 0 ? 0 : count - 1) : (now + by + count) % count);
-    updatePresetList();
+    presets.step(by);
 }
 
 void OmniContent::savePreset()
 {
-    auto* window = new juce::AlertWindow("Save preset", "Name of the preset:", juce::AlertWindow::NoIcon, this);
+    auto& manager = processor.getPresetManager();
     const int now = presets.getSelectedId() - 1;
-    window->addTextEditor("name", now >= 0 && !processor.getPresetManager().isPresetFactory(now) ? shownPreset : juce::String("My preset"));
-    window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    const juce::Component::SafePointer<OmniContent> safe(this);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
-    {
-        const auto name = juce::File::createLegalFileName(window->getTextEditorContents("name").trim());
-        if (safe != nullptr && result == 1 && name.isNotEmpty())
-        {
-            safe->processor.getPresetManager().saveCurrentPresetAs(name, "User");
-            safe->updatePresetList();
-        }
-    }), true);
+    const bool own = now >= 0 && now < manager.getNumPresets() && !manager.isPresetFactory(now);
+    juce::StringArray categories { "My presets" };
+    for (int i = 0; i < manager.getNumPresets(); ++i)
+        categories.addIfNotAlreadyThere(manager.getPresetCategory(i));
+    categories.removeString("User");
+    PresetBox::askToSave(*this, own ? shownPreset : juce::String("My preset"), categories, own && manager.getPresetCategory(now) != "User" ? manager.getPresetCategory(now) : categories[0],
+                         [&manager](const juce::String& name, const juce::String&) { return manager.presetExists(name); },
+                         [this, &manager](const juce::String& name, const juce::String& category)
+                         {
+                             manager.saveCurrentPresetAs(name, category.isEmpty() || category == "My presets" ? juce::String("User") : category);
+                             updatePresetList();
+                         });
 }
 
 void OmniContent::importPreset()
@@ -245,7 +232,7 @@ void OmniContent::deletePreset()
         return;
     const auto name = processor.getPresetManager().getPresetName(now);
     const juce::Component::SafePointer<OmniContent> safe(this);
-    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Delete preset", "Delete \"" + name + "\"? This cannot be undone.", "Delete", "Cancel", this,
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Delete preset", "Move \"" + name + "\" to the bin?", "Delete", "Cancel", this,
         juce::ModalCallbackFunction::create([safe, now, name](int result)
         {
             if (safe == nullptr || result != 1 || safe->processor.getPresetManager().getPresetName(now) != name)
@@ -286,7 +273,7 @@ void OmniContent::resized()
         auto r = header.removeFromLeft(w).withSizeKeepingCentre(w, 54);
         return std::pair { r.removeFromTop(25), r.removeFromBottom(25) };
     };
-    auto [first, second] = rows(382);
+    auto [first, second] = rows(436);
     previousButton.setBounds(first.removeFromLeft(26));
     first.removeFromLeft(4);
     nextButton.setBounds(first.removeFromRight(26));
@@ -317,7 +304,7 @@ void OmniContent::resized()
     switches.removeFromRight(4);
     limiter.setBounds(switches);
     header.removeFromRight(10);
-    for (auto* knob : { &gain, &dryWet, &balance })
+    for (auto* knob : { &gain, &dryWet })
         knob->setBounds(header.removeFromRight(76).reduced(0, 2));
     header.removeFromRight(8);
     meter.setBounds(header.withSizeKeepingCentre(header.getWidth(), 46));
@@ -372,7 +359,7 @@ bool TransientSplitEditor::keyPressed(const juce::KeyPress& key)
         return false;
     auto& undo = processor.getUndoManager();
     if (key.getKeyCode() == 'Z')
-        return key.getModifiers().isShiftDown() ? (undo.redo(), true) : (undo.undo(), true);
+        return key.getModifiers().isShiftDown() ? (undo.redo(), true) : (processor.undoLastChange(), true);
     if (key.getKeyCode() == 'Y')
         return (undo.redo(), true);
     return false;

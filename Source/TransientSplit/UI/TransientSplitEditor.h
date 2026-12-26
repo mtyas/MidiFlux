@@ -60,7 +60,6 @@ private:
     omni::ChoiceBox listen, outputs;
     omni::Switch match { "MATCH" }, difference { "DIFFERENCE" }, limiter { "LIMITER" }, quality { "HQ" };
     InOutMeter meter;
-    OmniKnob balance { "Attack / Body", TransientLookAndFeel::accentSplit, omni::Unit::pan };
     OmniKnob dryWet { "Dry / Wet", TransientLookAndFeel::accentTransient, omni::Unit::percent };
     OmniKnob gain { "Output", TransientLookAndFeel::accentSustain, omni::Unit::dB };
 

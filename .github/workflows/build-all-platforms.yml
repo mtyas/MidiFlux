@@ -180,6 +180,10 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" release/*.zip --verify-tag \
             --title "MidiFlux $GITHUB_REF_NAME" --generate-notes --notes-file - <<NOTES
+          - **A preset browser** with categories, descriptions, favourites and your own categories.
+          - **CrossMod and OmniSplit inside MidiFlux are up to date**: four singing filters, sub octaves, and their new presets.
+          - Fixed: regular clicks in the tape, tape echo and shimmer.
+
           The files are not signed with an Apple or Microsoft certificate.
           On macOS, run this once on the unzipped folder before copying the plugins:
           \`xattr -dr com.apple.quarantine ~/Downloads/MidiFlux-$GITHUB_REF_NAME-macOS-Universal\`

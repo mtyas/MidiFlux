@@ -27,7 +27,7 @@ public:
         std::fill(bufferL.begin(), bufferL.end(), 0.0f);
         std::fill(bufferR.begin(), bufferR.end(), 0.0f);
         writeIndex = 0;
-        flutterPhase = 0.0f;
+        flutterPhase = 0.0;
         feedbackL = 0.0f;
         feedbackR = 0.0f;
         dampL = 0.0f;
@@ -80,10 +80,11 @@ public:
             bufferL[writeIndex] = satL;
             bufferR[writeIndex] = satR;
 
-            flutterPhase += 0.0003f;
-            if (flutterPhase >= 6.2831853f) flutterPhase -= 6.2831853f;
+            flutterPhase += 0.0003;
+            // Ten turns: the first moment at which both waves below start again together. Any earlier they would jump
+            if (flutterPhase >= 62.831853) flutterPhase -= 62.831853071795864;
 
-            const float flutter = (std::sin(flutterPhase * 3.1f) + 0.4f * std::sin(flutterPhase * 11.7f)) * flutterDepth;
+            const float flutter = (static_cast<float>(std::sin(flutterPhase * 3.1)) + 0.4f * static_cast<float>(std::sin(flutterPhase * 11.7))) * flutterDepth;
             const float dSamples = smoothedDelaySamples + flutter;
 
             const float delayedL = readHermite4(bufferL, dSamples);
@@ -144,7 +145,7 @@ private:
     float feedbackL = 0.0f;
     float feedbackR = 0.0f;
 
-    float flutterPhase = 0.0f;
+    double flutterPhase = 0.0;
     float flutterDepth = 0.0f;
 
     float dampCoeff = 0.8f;

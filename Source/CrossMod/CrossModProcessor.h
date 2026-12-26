@@ -54,6 +54,8 @@ public:
     CrossModEngine& getEngine() { return engine; }
     juce::MidiKeyboardState& getKeyboardState() { return keyboardState; }
     juce::UndoManager& getUndoManager() { return undoManager; }
+    /** Takes back the last change. Changes made with the controls are only recorded a moment later, so record them first */
+    bool undoLastChange() { apvts.copyState(); return undoManager.undo(); }
     ABCompare& getABCompare() { return abCompare; }
     PresetManager& getPresetManager() { return presetManager; }
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
@@ -113,7 +115,6 @@ private:
     ABCompare abCompare { *this, { "MidiMappings" } };
     juce::MidiKeyboardState keyboardState;
     CrossModEngine engine;
-    std::vector<PresetData> factoryPresets;
     int currentProgramIndex = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrossModProcessor)

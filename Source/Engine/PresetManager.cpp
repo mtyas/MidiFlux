@@ -256,6 +256,25 @@ std::vector<Preset> PresetManager::getFactoryPresets()
         { "scale_quantize", { { "snapAmount", 1.0f }, { "syncGlobal", 1.0f } } },
         { "humanizer",      { { "timeJitter", 0.0f }, { "velJitter", 10.0f }, { "durJitter", 0.1f } } } });
 
+    static const struct { const char *name, *category, *description; } about[] = {
+        { "Generative Ambient Arp", "Arpeggios", "Hold a chord: spread notes wander up and down, and now and then one changes." },
+        { "Acid Cyber-Arp & LFO", "Arpeggios", "A sixteenth-note line with an LFO that sends controller movements to your synth." },
+        { "Cinematic Arp Cascades", "Arpeggios", "Long minor-key runs over three octaves, with an octave echo behind them." },
+        { "Neo-Soul Strummer", "Chords", "One key plays a strummed, slightly loose soul chord." },
+        { "Lo-Fi Soul Chords", "Chords", "Minor sevenths, slowly strummed and a little behind the beat." },
+        { "Glitch Mutator & Ratchet", "Rhythm", "Rolls, skipped notes and wrong turns for drums or short sounds." },
+        { "Euclidean Polyrhythms", "Rhythm", "Evenly spread pulses in patterns of different lengths." },
+        { "Trap Hi-Hat Rolls", "Rhythm", "Hold a hat note: steady eighths with rolls thrown in." },
+        { "Evolving Ambient Drone", "Ambient", "Hold a few notes: slow, latched and never quite the same twice." },
+        { "Tight Funk Quantize", "Live Playing", "Tightens what you play to sixteenths, keeps it in key and adds swing." } };
+    for (auto& p : presets)
+        for (const auto& a : about)
+            if (p.name == a.name)
+            {
+                p.isFactory = true;
+                p.category = a.category;
+                p.description = a.description;
+            }
     return presets;
 }
 
@@ -309,10 +328,39 @@ void PresetManager::saveCurrentPreset(int index, const juce::ValueTree& state)
     }
 }
 
-void PresetManager::addPreset(const juce::String& name, const juce::ValueTree& state)
+int PresetManager::find(const juce::String& name)
+{
+    const auto& all = getPresets();
+    for (int i = 0; i < static_cast<int>(all.size()); ++i)
+        if (all[static_cast<size_t>(i)].name == name)
+            return i;
+    return -1;
+}
+
+bool PresetManager::renamePreset(int index, const juce::String& newName)
 {
     ensureInitialized();
-    activePresets.push_back({ name, state.createCopy(), false });
+    if (index < 0 || index >= static_cast<int>(activePresets.size()) || activePresets[static_cast<size_t>(index)].isFactory
+        || newName.trim().isEmpty() || find(newName.trim()) >= 0)
+        return false;
+    activePresets[static_cast<size_t>(index)].name = newName.trim();
+    saveToDisk();
+    return true;
+}
+
+void PresetManager::addPreset(const juce::String& name, const juce::ValueTree& state, const juce::String& category)
+{
+    ensureInitialized();
+    if (const int i = find(name); i >= 0)
+    {
+        auto& p = activePresets[static_cast<size_t>(i)];
+        p.state = state.createCopy();
+        if (!p.isFactory)
+            p.category = category;
+        saveToDisk();
+        return;
+    }
+    activePresets.push_back({ name, state.createCopy(), false, category });
     saveToDisk();
 }
 
@@ -341,6 +389,7 @@ void PresetManager::saveToDisk()
         juce::ValueTree pTree("Preset");
         pTree.setProperty("name", p.name, nullptr);
         pTree.setProperty("isFactory", p.isFactory, nullptr);
+        pTree.setProperty("category", p.category, nullptr);
         pTree.addChild(p.state.createCopy(), -1, nullptr);
         root.addChild(pTree, -1, nullptr);
     }
@@ -364,6 +413,7 @@ void PresetManager::loadFromDisk()
         return;
 
     activePresets.clear();
+    const auto known = getFactoryPresets();
     for (int i = 0; i < root.getNumChildren(); ++i)
     {
         auto c = root.getChild(i);
@@ -371,7 +421,15 @@ void PresetManager::loadFromDisk()
         {
             Preset p;
             p.name = c.getProperty("name", "Preset").toString();
-            p.isFactory = static_cast<bool>(c.getProperty("isFactory", false));
+            p.category = c.getProperty("category", "My presets").toString();
+            // Earlier versions didn't mark the plugin's own presets
+            for (const auto& factory : known)
+                if (factory.name == p.name)
+                {
+                    p.isFactory = true;
+                    p.category = factory.category;
+                    p.description = factory.description;
+                }
             p.state = c.getChild(0).createCopy();
             activePresets.push_back(p);
         }

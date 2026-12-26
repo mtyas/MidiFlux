@@ -153,19 +153,26 @@ inline void card(juce::Graphics& g, juce::Rectangle<int> area, const juce::Strin
 }
 
 /** A menu that shows and sets one choice */
-class ChoiceBox : public juce::ComboBox
+class ChoiceBox : public juce::ComboBox, private juce::ComboBox::Listener
 {
 public:
+    ChoiceBox() { addListener(this); }
     ~ChoiceBox() override { attachment.reset(); }
-    void attach(State& s, const juce::ParameterID& id, const juce::String& help)
+    /** `order`: the choices as the menu lists them, if not in the parameter's own order */
+    void attach(State& s, const juce::ParameterID& id, const juce::String& help, const std::vector<int>& order = {})
     {
         attachment.reset();
-        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*>(s.getParameter(id.getParamID())); choice != nullptr && getNumItems() == 0)
+        auto* parameter = s.getParameter(id.getParamID());
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*>(parameter); choice != nullptr && getNumItems() == 0)
             for (int i = 0; i < choice->choices.size(); ++i)
-                addItem(shorten(choice->choices[i]), i + 1);
+            {
+                const int which = order.empty() ? i : order[(size_t) i];
+                addItem(shorten(choice->choices[which]), which + 1);
+            }
         setTooltip(help);
-        setTitle(s.getParameter(id.getParamID())->getName(40));
-        attachment = std::make_unique<State::ComboBoxAttachment>(s, id.getParamID(), *this);
+        setTitle(parameter->getName(40));
+        attachment = std::make_unique<juce::ParameterAttachment>(*parameter, [this](float v) { setSelectedId(juce::roundToInt(v) + 1, juce::sendNotificationSync); }, s.undoManager);
+        attachment->sendInitialUpdate();
     }
 
 private:
@@ -178,7 +185,13 @@ private:
                    .replace("CrossMod 2->1", "X-Mod 2 > 1").replace("Voice Cross-Mod", "Note X-Mod");
     }
 
-    std::unique_ptr<State::ComboBoxAttachment> attachment;
+    void comboBoxChanged(juce::ComboBox*) override
+    {
+        if (attachment != nullptr && getSelectedId() > 0)
+            attachment->setValueAsCompleteGesture((float) (getSelectedId() - 1));
+    }
+
+    std::unique_ptr<juce::ParameterAttachment> attachment;
 };
 
 class Switch : public juce::ToggleButton

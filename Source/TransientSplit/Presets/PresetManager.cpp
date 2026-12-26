@@ -2,6 +2,16 @@
 #include "../Parameters/SavedState.h"
 #include "../Parameters/ParameterIDs.h"
 
+/** Moves a file to the bin. On Linux, JUCE does so only if there is a bin, and an account that never threw anything away has none yet */
+static bool moveToBin(const juce::File& file)
+{
+   #if JUCE_LINUX
+    if (! juce::File("~/.Trash").isDirectory())
+        juce::File("~/.local/share/Trash/files").createDirectory();
+   #endif
+    return file.moveToTrash();
+}
+
 PresetManager::PresetManager(juce::AudioProcessorValueTreeState& state)
     : apvts(state)
 {
@@ -136,13 +146,22 @@ void PresetManager::loadFactoryPreset(const PresetItem& item)
             set(slot + "_dest", on && std::next(place) == used.end() ? 1.0f : 0.0f);
         }
     };
-    connect("transSlot", 0, 2.0f);
-    connect("sustSlot", 4, 3.0f);
+    if (item.paramValues.count("transSlot0_src") == 0) // the later presets bring their own connections
+    {
+        connect("transSlot", 0, 2.0f);
+        connect("sustSlot", 4, 3.0f);
+    }
 }
 
 juce::String PresetManager::getCurrentPresetName() const
 {
-    return apvts.state.getProperty("presetName").toString();
+    // The first eight factory presets used to have a number in front, which older projects still carry
+    const auto name = apvts.state.getProperty("presetName").toString();
+    if (name.length() > 3 && name[0] == '0' && name[1] >= '1' && name[1] <= '8' && name[2] == ' ')
+        for (int i = 0; i < 8; ++i)
+            if (presetList[static_cast<size_t>(i)].name == name.substring(3))
+                return name.substring(3);
+    return name;
 }
 
 bool PresetManager::saveCurrentPresetAs(const juce::String& presetName, const juce::String& category)
@@ -200,14 +219,33 @@ bool PresetManager::deletePreset(int index)
     if (item.isFactory)
         return false; // Can't delete built-in factory preset
 
-    if (item.userFile.existsAsFile())
-    {
-        item.userFile.deleteFile();
-        refreshPresetList();
-        return true;
-    }
+    if (!item.userFile.existsAsFile() || !moveToBin(item.userFile))
+        return false;
+    refreshPresetList();
+    return true;
+}
 
-    return false;
+bool PresetManager::renamePreset(int index, const juce::String& newName)
+{
+    const auto name = juce::File::createLegalFileName(newName.trim());
+    if (index < 0 || index >= getNumPresets() || presetList[static_cast<size_t>(index)].isFactory || name.isEmpty())
+        return false;
+    const auto item = presetList[static_cast<size_t>(index)];
+    const auto target = item.userFile.getSiblingFile(name + ".xml");
+    if (target != item.userFile && target.existsAsFile())
+        return false;
+    const auto xml = juce::XmlDocument::parse(item.userFile);
+    if (xml == nullptr)
+        return false;
+    xml->setAttribute("presetName", name);
+    if (!xml->writeTo(target))
+        return false;
+    if (target != item.userFile)
+        item.userFile.deleteFile();
+    if (getCurrentPresetName() == item.name)
+        apvts.state.setProperty("presetName", name, nullptr);
+    refreshPresetList();
+    return true;
 }
 
 bool PresetManager::savePresetToFile(const juce::File& file)

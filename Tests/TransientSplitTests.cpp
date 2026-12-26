@@ -1,6 +1,7 @@
 #include <juce_core/juce_core.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "ABCompareTest.h"
+#include "UndoTest.h"
 #include "PresetBoxTest.h"
 #include "../Source/TransientSplit/Parameters/SavedState.h"
 #include "../Source/TransientSplit/DSP/TransientExtractor.h"
@@ -13,6 +14,7 @@
 #include "../Source/TransientSplit/DSP/Modulation/ModEngine.h"
 #include "../Source/TransientSplit/DSP/Effects/ReverbShimmerEffect.h"
 #include "../Source/TransientSplit/DSP/Effects/DelayTapeEchoEffect.h"
+#include "../Source/TransientSplit/DSP/Effects/TapeEffect.h"
 #include "../Source/TransientSplit/DSP/Effects/DelayStereoEffect.h"
 #include "../Source/TransientSplit/DSP/Effects/DelayPingPongEffect.h"
 #include "../Source/TransientSplit/Parameters/ParameterIDs.h"
@@ -584,11 +586,18 @@ void testFactoryPresetsIntegrity()
     assert(!presets.empty());
     assert(presets.size() >= 8);
 
+    std::map<juce::String, int> categories;
+    juce::StringArray names;
     for (const auto& p : presets)
     {
         assert(p.name.isNotEmpty());
         assert(p.category.isNotEmpty());
+        assert(!names.contains(p.name)); // projects remember a preset by its name
+        names.add(p.name);
+        ++categories[p.category];
     }
+    for (const auto& [category, count] : categories)
+        assert(count >= 3);
 
     std::cout << "PASSED! (Found " << presets.size() << " presets)" << std::endl;
 }
@@ -1079,6 +1088,54 @@ void testHighQualityDistortion()
     std::cout << "PASSED!" << std::endl;
 }
 
+void testDistortionsLeaveNoOffset()
+{
+    std::cout << "[TEST] No distortion adds a constant offset, playing or silent... ";
+    for (const bool hq : { false, true })
+        for (const auto type : { EffectType::DistortionHardClip, EffectType::DistortionTube, EffectType::DistortionWavefolder,
+                                 EffectType::FuzzGermanium, EffectType::FuzzOctave, EffectType::Overdrive })
+        {
+            juce::Random random(static_cast<int>(type));
+            for (int setting = 0; setting < 12; ++setting)
+            {
+                std::array<float, 5> p {};
+                for (int i = 0; i < 5; ++i)
+                    p[static_cast<size_t>(i)] = setting == 0 ? EffectSlot::getParamInfoForType(type, i).defaultVal
+                                              : setting < 6  ? random.nextFloat() : (random.nextBool() ? 1.0f : 0.0f);
+                EffectSlot slot;
+                slot.prepare(48000.0, 480);
+                slot.setHighQuality(hq);
+                slot.setType(type);
+                slot.setParameters(p[0], p[1], p[2], p[3], p[4], 1.0f);
+
+                std::array<float, 480> left {}, right {};
+                float silentPeak = 0.0f;
+                for (int b = 0; b < 10; ++b) // from the very first sample: no thump either
+                {
+                    left.fill(0.0f);
+                    right.fill(0.0f);
+                    slot.process(left.data(), right.data(), 480);
+                    for (float v : left)
+                        silentPeak = std::max(silentPeak, std::abs(v));
+                }
+                double sum = 0.0;
+                for (int b = 0; b < 200; ++b) // 200 Hz: two whole periods in a block
+                {
+                    for (int i = 0; i < 480; ++i)
+                        left[static_cast<size_t>(i)] = right[static_cast<size_t>(i)] = 0.5f * static_cast<float>(std::sin(6.283185307 * 200.0 * i / 48000.0));
+                    slot.process(left.data(), right.data(), 480);
+                    if (b >= 100)
+                        for (float v : left)
+                            sum += v;
+                }
+                if (silentPeak > 0.0001f || std::abs(sum / 48000.0) > 0.002)
+                    throw std::runtime_error((EffectSlot::getEffectName(type) + " leaves an offset: silent " + juce::String(silentPeak, 5)
+                                              + ", playing " + juce::String(sum / 48000.0, 5)).toStdString());
+            }
+        }
+    std::cout << "PASSED" << std::endl;
+}
+
 void testSidechainSplitting()
 {
     std::cout << "Testing splitting from the sidechain... ";
@@ -1244,6 +1301,43 @@ void testHighQualityHarmonicSplit()
     std::cout << "PASSED!" << std::endl;
 }
 
+/** The slow movement of the tapes and the shimmer never jumps: what is left of a steady tone once everything smooth is taken away */
+void testWobbleWithoutClicks()
+{
+    const auto roughest = [](auto& effect)
+    {
+        double worst = 0.0, last[4] = {};
+        std::vector<float> l(256), r(256);
+        for (int b = 0; b < 1200; ++b) // 6.4 seconds
+        {
+            for (int i = 0; i < 256; ++i)
+                l[(size_t) i] = r[(size_t) i] = 0.2f * (float) std::sin(2.0 * 3.141592653589793 * 220.0 * (b * 256 + i) / 48000.0);
+            effect.process(l.data(), r.data(), 256);
+            for (int i = 0; i < 256; ++i)
+            {
+                const double x = r[(size_t) i];
+                if (b > 280) // the start of the tone has died away
+                    worst = std::max(worst, std::abs(x - 4 * last[0] + 6 * last[1] - 4 * last[2] + last[3]));
+                last[3] = last[2]; last[2] = last[1]; last[1] = last[0]; last[0] = x;
+            }
+        }
+        return worst;
+    };
+    TapeEffect tape;
+    tape.prepare(48000.0, 256);
+    tape.setParameters(0.3f, 1.0f, 1.0f, 0.5f, 0.0f, 1.0f);
+    DelayTapeEchoEffect echo;
+    echo.prepare(48000.0, 256);
+    echo.setParameters(0.2f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
+    ReverbShimmerEffect shimmer;
+    shimmer.prepare(48000.0, 256);
+    shimmer.setParameters(0.3f, 0.5f, 0.0f, 0.5f, 0.0f, 1.0f);
+    const double a = roughest(tape), b = roughest(echo), c = roughest(shimmer);
+    std::cout << "[TEST] Wobble without clicks: tape " << a << ", echo " << b << ", shimmer " << c << std::endl;
+    if (a > 6.0e-4 || b > 6.0e-4 || c > 6.0e-4)
+        throw std::runtime_error("an effect clicks at each turn of its wobble");
+}
+
 /** Every factory preset makes a sound, keeps its values when the window opens or is open, and every page can be drawn */
 void testFactoryPresetsAndEditor()
 {
@@ -1297,7 +1391,23 @@ void testFactoryPresetsAndEditor()
                 assert(editor->createComponentSnapshot(editor->getLocalBounds()).isValid());
             }
     }
-    assert(tested == 8);
+    assert(tested == static_cast<int>(FactoryPresets::getPresets().size()));
+
+    // Every setting in a preset belongs to a parameter
+    const juce::StringArray named { "splitAttack", "splitRelease", "splitSensitivity", "splitThreshold", "splitMode", "transientGain", "sustainGain", "masterBalance", "masterDryWet", "masterGain", "masterLimiter" };
+    for (const auto& preset : FactoryPresets::getPresets())
+        for (const auto& [id, value] : preset.paramValues)
+        {
+            auto* parameter = plugin.getAPVTS().getParameter(id);
+            assert(parameter != nullptr || named.contains(id));
+            assert(parameter == nullptr || parameter->getNormalisableRange().getRange().expanded(0.001f).contains(value));
+        }
+
+    // Projects from before the numbers went still show which preset they use
+    plugin.getAPVTS().state.setProperty("presetName", "02 Punchy Drums", nullptr);
+    assert(presets.getCurrentPresetName() == "Punchy Drums");
+    plugin.getAPVTS().state.setProperty("presetName", "02 My Own", nullptr);
+    assert(presets.getCurrentPresetName() == "02 My Own");
 
     // The size of the window is part of the project
     plugin.editorWidth = 1584;
@@ -1342,12 +1452,17 @@ int main()
         testXYMotionLoop();
         testOldProjectsKeepTheirRouting();
         testHighQualityDistortion();
+        testDistortionsLeaveNoOffset();
         testSidechainSplitting();
         testHighQualityHarmonicSplit();
+        testWobbleWithoutClicks();
         testFactoryPresetsAndEditor();
         if (testABCompare<TransientSplitProcessor>("Record") != 0) // a project never opens in the middle of a recording
             throw std::runtime_error("A/B compare");
         std::cout << "[PASS] Compare A and B" << std::endl;
+        if (testUndoStraightAfterChange<TransientSplitProcessor>() != 0)
+            throw std::runtime_error("Undo straight after a change");
+        std::cout << "[PASS] Undo takes back the change just made" << std::endl;
         testPresetBox([](bool ok, const char* what) { if (! ok) throw std::runtime_error(what); });
         std::cout << "[PASS] Preset search and favourites" << std::endl;
 
