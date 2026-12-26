@@ -200,14 +200,33 @@ bool PresetManager::deletePreset(int index)
     if (item.isFactory)
         return false; // Can't delete built-in factory preset
 
-    if (item.userFile.existsAsFile())
-    {
-        item.userFile.deleteFile();
-        refreshPresetList();
-        return true;
-    }
+    if (!item.userFile.existsAsFile() || !item.userFile.moveToTrash())
+        return false;
+    refreshPresetList();
+    return true;
+}
 
-    return false;
+bool PresetManager::renamePreset(int index, const juce::String& newName)
+{
+    const auto name = juce::File::createLegalFileName(newName.trim());
+    if (index < 0 || index >= getNumPresets() || presetList[static_cast<size_t>(index)].isFactory || name.isEmpty())
+        return false;
+    const auto item = presetList[static_cast<size_t>(index)];
+    const auto target = item.userFile.getSiblingFile(name + ".xml");
+    if (target != item.userFile && target.existsAsFile())
+        return false;
+    const auto xml = juce::XmlDocument::parse(item.userFile);
+    if (xml == nullptr)
+        return false;
+    xml->setAttribute("presetName", name);
+    if (!xml->writeTo(target))
+        return false;
+    if (target != item.userFile)
+        item.userFile.deleteFile();
+    if (getCurrentPresetName() == item.name)
+        apvts.state.setProperty("presetName", name, nullptr);
+    refreshPresetList();
+    return true;
 }
 
 bool PresetManager::savePresetToFile(const juce::File& file)

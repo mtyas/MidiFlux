@@ -65,15 +65,15 @@ CrossModContent::CrossModContent(CrossModProcessor& p)
     depth21.init(*this, p, CrossModIDs::crossMod2to1, "OSC 2 > 1", "How much oscillator 2 bends oscillator 1");
 
     subWave.attach(state, CrossModIDs::subOscWaveform, "Wave of the sub oscillator");
-    subOctave.attach(state, CrossModIDs::subOscOctave, "How far below oscillator 1 it plays");
+    subOctave.attach(state, CrossModIDs::subOscOctave, "How far from oscillator 1 it plays", { 4, 3, 2, 0, 1 });
     subLevel.init(*this, p, CrossModIDs::subOscLevel, "LEVEL", "Level of the sub oscillator. It stays out of the cross-modulation");
 
-    filterModel.attach(state, CrossModIDs::filterModel, "Comb: the cutoff is its pitch, the resonance how long it rings. Vowel: the cutoff moves from U to I");
+    filterModel.attach(state, CrossModIDs::filterModel, "Transistor, Diode, Cascade and Screamer whistle by themselves near the top of RESO. Comb: the cutoff is its pitch, the resonance how long it rings. Vowel: the cutoff moves from U to I", { 0, 1, 5, 6, 7, 8, 2, 3, 4 });
     filterType.attach(state, CrossModIDs::filterType, "What the filter lets through");
     cutoff.init(*this, p, CrossModIDs::filterCutoff, "CUTOFF");
     resonance.init(*this, p, CrossModIDs::filterResonance, "RESONANCE", "Emphasis at the cutoff");
     drive.init(*this, p, CrossModIDs::filterDrive, "DRIVE", "Saturation before the filter");
-    track.init(*this, p, CrossModIDs::filterKeyTrack, "TRACK", "How much the cutoff follows the keys. At 50% it follows them exactly");
+    track.init(*this, p, CrossModIDs::filterKeyTrack, "TRACK", "How much the cutoff follows the keys. At 100% it follows them exactly: a whistling filter plays in tune");
     envAmount.init(*this, p, CrossModIDs::filterEnvAmt, "ENV", "How far the filter envelope moves the cutoff: 100% is 5 octaves");
 
     volume.init(*this, p, CrossModIDs::masterVolume, "VOLUME");
@@ -158,33 +158,44 @@ void CrossModContent::attachRate(int i)
 void CrossModContent::setUpHeader()
 {
     updatePresetList();
+    presetBox.isOwn = [this](int id) { return processor.getPresetManager().isOwn(id - 1); };
+    presetBox.describe = [this](int id) { return processor.getPresetManager().getPreset(id - 1).note; };
+    presetBox.rename = [this](int id, const juce::String& name) { processor.getPresetManager().renamePreset(id - 1, name); updatePresetList(); };
+    presetBox.remove = [this](int id) { processor.getPresetManager().deletePreset(id - 1); updatePresetList(); };
     presetBox.onChange = [this]
     {
         if (const int id = presetBox.getSelectedId(); id > 0)
             processor.getPresetManager().loadPreset(id - 1);
     };
-    previousButton.setTooltip("Previous preset");
-    previousButton.onClick = [this] { stepPreset(-1); };
-    nextButton.setTooltip("Next preset");
-    nextButton.onClick = [this] { stepPreset(1); };
+    previousButton.setTooltip("Previous preset, among those the browser shows");
+    previousButton.onClick = [this] { presetBox.step(-1); };
+    nextButton.setTooltip("Next preset, among those the browser shows");
+    nextButton.onClick = [this] { presetBox.step(1); };
     saveButton.setTooltip("Save this sound as a preset");
     saveButton.onClick = [this]
     {
         auto& presets = processor.getPresetManager();
-        chooser = std::make_unique<juce::FileChooser>("Save preset", presets.getPresetsDirectory().getChildFile(presets.getCurrentPresetName() + ".crossmod"), "*.crossmod");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                             [this](const juce::FileChooser& fc)
+        const auto current = presets.getPreset(presets.getCurrentPresetIndex());
+        const auto fileFor = [&presets](const juce::String& name, const juce::String& category)
+        {
+            auto folder = presets.getPresetsDirectory();
+            if (category.isNotEmpty() && category != PresetManager::getOwnCategoryName())
+                folder = folder.getChildFile(category);
+            return folder.getChildFile(name + ".crossmod");
+        };
+        PresetBox::askToSave(*this, presets.getCurrentPresetName(), presets.getOwnCategories(), presets.isOwn(presets.getCurrentPresetIndex()) ? current.category : juce::String(),
+                             [fileFor](const juce::String& name, const juce::String& category) { return fileFor(name, category).existsAsFile(); },
+                             [this](const juce::String& name, const juce::String& category)
                              {
-                                 if (fc.getResult() == juce::File())
-                                     return;
-                                 processor.getPresetManager().saveCurrentPresetToFile(fc.getResult().withFileExtension(".crossmod"));
+                                 if (!processor.getPresetManager().saveCurrentPreset(name, category))
+                                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Could not save the preset", "Check that the presets folder can be written to.");
                                  updatePresetList();
                              });
     };
     moreButton.setTooltip("Load a preset file, or open the presets folder");
     moreButton.onClick = [this] { showPresetMenu(); };
     undoButton.setTooltip("Undo the last change (Cmd/Ctrl + Z)");
-    undoButton.onClick = [this] { processor.getUndoManager().undo(); };
+    undoButton.onClick = [this] { processor.undoLastChange(); };
     redoButton.setTooltip("Redo (Shift + Cmd/Ctrl + Z)");
     redoButton.onClick = [this] { processor.getUndoManager().redo(); };
     midiButton.setTooltip("MIDI learn and MPE");
@@ -199,16 +210,15 @@ void CrossModContent::updatePresetList()
     auto& presets = processor.getPresetManager();
     presets.rescanPresets();
     presetBox.clear(juce::dontSendNotification);
+    juce::String category;
     for (int i = 0; i < presets.getNumPresets(); ++i)
-        presetBox.addItem(presets.getPresetName(i), i + 1);
-    shownPreset.clear();
-}
-
-void CrossModContent::stepPreset(int by)
-{
-    auto& presets = processor.getPresetManager();
-    if (const int next = presets.getCurrentPresetIndex() + by; next >= 0 && next < presets.getNumPresets())
-        presets.loadPreset(next);
+    {
+        const auto preset = presets.getPreset(i);
+        if (std::exchange(category, preset.category) != preset.category)
+            presetBox.addSectionHeading(preset.category);
+        presetBox.addItem(preset.name, i + 1);
+    }
+    shownPresetIndex = -2;
 }
 
 void CrossModContent::showPresetMenu()
@@ -442,10 +452,11 @@ void CrossModContent::tick()
 {
     auto& engine = processor.getEngine();
     auto& presets = processor.getPresetManager();
-    if (const auto name = presets.getCurrentPresetName(); name != shownPreset)
+    if (const auto name = presets.getCurrentPresetName(); name != shownPreset || presets.getCurrentPresetIndex() != shownPresetIndex)
     {
         shownPreset = name;
-        if (const int id = presets.getCurrentPresetIndex() + 1; id > 0)
+        shownPresetIndex = presets.getCurrentPresetIndex();
+        if (const int id = shownPresetIndex + 1; id > 0)
             presetBox.setSelectedId(id, juce::dontSendNotification);
         else
         {
@@ -521,7 +532,6 @@ bool CrossModEditor::keyPressed(const juce::KeyPress& key)
 {
     if (!key.getModifiers().isCommandDown() || key.getKeyCode() != 'Z')
         return false;
-    auto& undo = processor.getUndoManager();
-    key.getModifiers().isShiftDown() ? undo.redo() : undo.undo();
+    key.getModifiers().isShiftDown() ? processor.getUndoManager().redo() : processor.undoLastChange();
     return true;
 }

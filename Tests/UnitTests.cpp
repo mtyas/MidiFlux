@@ -675,6 +675,12 @@ void testEditablePresets()
     assert(chain.getGlobalRootKey() == 2);
 
     // 3. Delete preset
+    assert(!PresetManager::getPresets()[static_cast<size_t>(newIdx)].isFactory && PresetManager::getPresets()[static_cast<size_t>(newIdx)].category == "My presets");
+    assert(PresetManager::renamePreset(newIdx, "Another Groove") && PresetManager::find("Another Groove") == newIdx);
+    assert(!PresetManager::renamePreset(newIdx, "Trap Hi-Hat Rolls") && !PresetManager::renamePreset(PresetManager::find("Trap Hi-Hat Rolls"), "Mine now"));
+    for (const auto& factory : PresetManager::getFactoryPresets())
+        assert(factory.isFactory && factory.category.isNotEmpty() && factory.description.isNotEmpty());
+
     PresetManager::deletePreset(newIdx);
     assert(static_cast<int>(PresetManager::getPresets().size()) == initialCount);
 

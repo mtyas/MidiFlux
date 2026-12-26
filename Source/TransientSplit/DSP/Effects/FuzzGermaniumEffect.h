@@ -15,6 +15,8 @@ public:
     void prepare(double sampleRate, int maxBlockSize) override
     {
         currentSampleRate = std::max(1000.0, sampleRate);
+        blockL.prepare(currentSampleRate);
+        blockR.prepare(currentSampleRate);
         reset();
     }
 
@@ -24,6 +26,8 @@ public:
         toneR = 0.0f;
         dcL = 0.0f;
         dcR = 0.0f;
+        blockL.reset();
+        blockR.reset();
     }
 
     void setParameters(float p1, float p2, float p3, float p4, float p5, float mix) override
@@ -56,7 +60,7 @@ public:
             const float dryL = bufferL[i];
             const float dryR = bufferR ? bufferR[i] : dryL;
 
-            auto processGerm = [this](float in, float& tState, float& dcState) -> float
+            auto processGerm = [this](float in, float& tState, float& dcState, DcBlocker& block) -> float
             {
                 float driven = in * fuzzGain * body;
                 float clamped = 0.0f;
@@ -73,15 +77,16 @@ public:
                         clamped = -0.7f * (1.0f - std::exp(driven * 1.8f));
                 }
 
+                // Part of this fuzz's tone, but it leaves half of the offset in: the blocker takes the rest
                 dcState = clamped - dcState * 0.995f;
                 float ac = (clamped - dcState) * outLevel;
 
-                tState += toneCoeff * (ac - tState);
+                tState += toneCoeff * (block.process(ac) - tState);
                 return tState;
             };
 
-            const float wetL = processGerm(dryL, toneL, dcL);
-            const float wetR = processGerm(dryR, toneR, dcR);
+            const float wetL = processGerm(dryL, toneL, dcL, blockL);
+            const float wetR = processGerm(dryR, toneR, dcR, blockR);
 
             bufferL[i] = dryL * (1.0f - wetMix) + wetL * wetMix;
             if (bufferR)
@@ -101,4 +106,6 @@ private:
     float toneR = 0.0f;
     float dcL = 0.0f;
     float dcR = 0.0f;
+
+    DcBlocker blockL, blockR;
 };

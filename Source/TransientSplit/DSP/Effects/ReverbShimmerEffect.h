@@ -78,7 +78,7 @@ public:
 
         tankLpL = 0.0f; tankLpR = 0.0f;
         pitchPhase = 0.0f;
-        modPhase = 0.0f;
+        modPhase = 0.0;
         lastWetL = 0.0f; lastWetR = 0.0f;
         shimmerToneStateL = 0.0f; shimmerToneStateR = 0.0f;
     }
@@ -171,9 +171,10 @@ public:
 
             // 3. Modulated Tank Loops (Left & Right Cross-Coupled)
             modPhase += modInc;
-            if (modPhase >= 6.2831853f) modPhase -= 6.2831853f;
-            const float modL = std::sin(modPhase) * 8.0f;
-            const float modR = std::cos(modPhase * 1.3f) * 8.0f;
+            // Ten turns: only then do both waves below start again together. Any earlier the second would jump
+            if (modPhase >= 62.831853) modPhase -= 62.831853071795864;
+            const float modL = static_cast<float>(std::sin(modPhase)) * 8.0f;
+            const float modR = static_cast<float>(std::cos(modPhase * 1.3)) * 8.0f;
 
             // Tank Left Branch
             float tankInL = inL + tankLpR * decayGain;
@@ -273,7 +274,7 @@ private:
     int idxDel1L = 0, idxDel1R = 0, idxDel2L = 0, idxDel2R = 0;
 
     float tankLpL = 0.0f, tankLpR = 0.0f;
-    float modPhase = 0.0f;
+    double modPhase = 0.0;
 
     std::vector<float> shimmerBufferL, shimmerBufferR;
     int shimmerBufferSize = 9600;

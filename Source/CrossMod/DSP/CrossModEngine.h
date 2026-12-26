@@ -378,101 +378,10 @@ public:
                                    voiceMode == VoiceMode::ChaosDiffuse);
 
             if (isCrossModPoly && activeIndices.size() > 1)
-            {
-                size_t M = activeIndices.size();
-                switch (voiceMode)
-                {
-                    case VoiceMode::CyclicRing:
-                    {
-                        for (size_t k = 0; k < M; ++k)
-                        {
-                            size_t prevK = (k + M - 1) % M;
-                            int prevVoiceIdx = activeIndices[prevK];
-                            int thisVoiceIdx = activeIndices[k];
-                            float prevSig = voices[prevVoiceIdx].getVoiceOutputForCoupling();
-                            voices[thisVoiceIdx].setInterVoiceInput(prevSig * 0.5f, 0.0f, prevSig * 1.5f);
-                        }
-                        break;
-                    }
-
-                    case VoiceMode::SympatheticAll:
-                    {
-                        float sumOutputs = 0.0f;
-                        for (size_t k = 0; k < M; ++k)
-                        {
-                            sumOutputs += voices[activeIndices[k]].getVoiceOutputForCoupling();
-                        }
-                        float invOther = 1.0f / (float)(M > 1 ? M - 1 : 1);
-                        for (size_t k = 0; k < M; ++k)
-                        {
-                            int thisVoiceIdx = activeIndices[k];
-                            float selfOut = voices[thisVoiceIdx].getVoiceOutputForCoupling();
-                            float otherAvg = (sumOutputs - selfOut) * invOther;
-                            voices[thisVoiceIdx].setInterVoiceInput(otherAvg * 0.4f, otherAvg * 1.8f, 0.0f);
-                        }
-                        break;
-                    }
-
-                    case VoiceMode::RootDriver:
-                    {
-                        size_t rootK = 0;
-                        float lowestPitch = voices[activeIndices[0]].getTargetMidiNote();
-                        for (size_t k = 1; k < M; ++k)
-                        {
-                            float p = voices[activeIndices[k]].getTargetMidiNote();
-                            if (p < lowestPitch)
-                            {
-                                lowestPitch = p;
-                                rootK = k;
-                            }
-                        }
-
-                        int rootVoiceIdx = activeIndices[rootK];
-                        float rootOut = voices[rootVoiceIdx].getVoiceOutputForCoupling();
-
-                        float sumUpperSq = 0.0f;
-                        for (size_t k = 0; k < M; ++k)
-                        {
-                            if (k != rootK)
-                            {
-                                int uIdx = activeIndices[k];
-                                float uOut = voices[uIdx].getVoiceOutputForCoupling();
-                                sumUpperSq += uOut * uOut;
-                                voices[uIdx].setInterVoiceInput(rootOut * 2.2f, 0.0f, 0.0f);
-                            }
-                        }
-                        float avgUpper2ndHarm = sumUpperSq / (float)(M > 1 ? M - 1 : 1);
-                        voices[rootVoiceIdx].setInterVoiceInput(avgUpper2ndHarm * 0.35f, 0.0f, 0.0f);
-                        break;
-                    }
-
-                    case VoiceMode::ChaosDiffuse:
-                    {
-                        for (size_t k = 0; k < M; ++k)
-                        {
-                            size_t prevK = (k + M - 1) % M;
-                            size_t nextK = (k + 1) % M;
-                            float vPrev = voices[activeIndices[prevK]].getVoiceOutputForCoupling();
-                            float vNext = voices[activeIndices[nextK]].getVoiceOutputForCoupling();
-                            float vThis = voices[activeIndices[k]].getVoiceOutputForCoupling();
-
-                            float diff = vNext - vPrev;
-                            float chaosSig = std::tanh(diff * 2.5f) + 0.35f * std::sin(vNext * 6.28f) - 0.2f * (vThis * vThis * vThis);
-                            voices[activeIndices[k]].setInterVoiceInput(chaosSig * 1.4f, std::abs(chaosSig) * 0.6f, 0.0f);
-                        }
-                        break;
-                    }
-
-                    default: break;
-                }
-            }
+                coupleVoices(activeIndices, voiceMode);
             else
-            {
                 for (int idx : activeIndices)
-                {
-                    voices[idx].setInterVoiceInput(0.0f, 0.0f, 0.0f);
-                }
-            }
+                    voices[(size_t) idx].setInterVoiceInput(0.0f);
 
             // Evaluate global LFOs
             float lfo1Sample = lfo1.getNextSample(globalLfo1RateOffset);
@@ -567,9 +476,13 @@ public:
 
         // 6. Master / Global Modulation Matrix Evaluation for FX & Voice Cross-Mod
         ModSourceValues masterSources;
-        if (!activeIndices.empty())
+        const int newLeader = findLeader(activeIndices);
+        const bool jumped = std::exchange(leader, newLeader) != newLeader;
+        const float glideTime = newLeader >= 0 && voices[(size_t) newLeader].isKeyDown() ? 0.004f : 0.06f; // a new note counts at once
+        const float keep = std::exp(-(float) numSamples / (glideTime * (float) currentSampleRate));
+        if (newLeader >= 0)
         {
-            voices[activeIndices.back()].fillModSources(masterSources,
+            voices[(size_t) newLeader].fillModSources(masterSources,
                                                         lfo1.getLastOutput(), lfo2.getLastOutput(),
                                                         modWheel, pitchBend, aftertouch);
         }
@@ -581,6 +494,11 @@ public:
             masterSources.pitchBend = pitchBend;
             masterSources.aftertouch = aftertouch;
         }
+        {
+            float* const perNote[] = { &masterSources.ampEnv, &masterSources.filterEnv, &masterSources.modEnv, &masterSources.randomSH, &masterSources.velocity, &masterSources.keyTrack };
+            for (size_t i = 0; i < followed.size(); ++i)
+                *perNote[i] = followed[i].next(*perNote[i], jumped, keep);
+        }
         masterSources.audioIn = inputFollower.at(inputPosition + numSamples - 1);
 
         ModDestinationOffsets masterOffsets;
@@ -591,7 +509,8 @@ public:
             shownOffsets[i].store(getOffset(masterOffsets, static_cast<ModDestination>(i)), std::memory_order_relaxed);
         for (size_t i = 0; i < shownSources.size(); ++i)
             shownSources[i].store(masterSources.get(static_cast<ModSource>(i)), std::memory_order_relaxed);
-        shownCutoff.store(activeIndices.empty() ? 0.0f : voices[activeIndices.back()].getCurrentCutoff(), std::memory_order_relaxed);
+        const float octavesUp = followedCutoff.next(newLeader < 0 ? 0.0f : std::log2(std::max(1.0f, voices[(size_t) newLeader].getCurrentCutoff()) / filterCutoff), jumped, keep);
+        shownCutoff.store(newLeader < 0 && std::abs(octavesUp) < 0.02f ? 0.0f : filterCutoff * std::exp2(octavesUp), std::memory_order_relaxed);
 
         // Apply matrix offsets to all FX parameters
         float effModRate = std::clamp(modRate + masterOffsets.modFxRate, 0.05f, 15.0f);
@@ -745,6 +664,129 @@ private:
         size_t count = 0;
     };
 
+    /** Lets the voices modulate each other. A released voice lets go as it fades, and the voice behind it in the ring (or
+        the next lowest note) takes its place little by little, so that nothing jumps when it falls silent. */
+    void coupleVoices(const ActiveVoices& active, VoiceMode mode) noexcept
+    {
+        const size_t M = active.size();
+        std::array<float, NUM_VOICES> signal {}, presence {};
+        float totalPresence = 0.0f;
+        for (size_t k = 0; k < M; ++k)
+        {
+            const auto& voice = voices[(size_t) active[k]];
+            signal[k] = voice.getVoiceOutputForCoupling();
+            presence[k] = voice.getPresence();
+            totalPresence += presence[k];
+        }
+
+        // The neighbour in the ring, seen through those that are fading. `there`: how much of a neighbour there is
+        const auto neighbour = [&](size_t k, size_t step, float& there)
+        {
+            float sum = 0.0f, left = 1.0f;
+            for (size_t j = (k + step) % M; j != k && left > 1.0e-4f; j = (j + step) % M)
+            {
+                sum += left * presence[j] * signal[j];
+                left *= 1.0f - presence[j];
+            }
+            there = 1.0f - left;
+            return sum;
+        };
+
+        switch (mode)
+        {
+            case VoiceMode::CyclicRing:
+                for (size_t k = 0; k < M; ++k)
+                {
+                    float there = 0.0f;
+                    const float previous = neighbour(k, M - 1, there);
+                    voices[(size_t) active[k]].setInterVoiceInput(previous * 0.5f, 0.0f, previous * 1.5f, there);
+                }
+                break;
+
+            case VoiceMode::SympatheticAll:
+            {
+                float sum = 0.0f;
+                for (size_t k = 0; k < M; ++k)
+                    sum += presence[k] * signal[k];
+                for (size_t k = 0; k < M; ++k)
+                {
+                    const float others = (sum - presence[k] * signal[k]) / std::max(1.0f, totalPresence - presence[k]);
+                    voices[(size_t) active[k]].setInterVoiceInput(others * 0.4f, others * 1.8f);
+                }
+                break;
+            }
+
+            case VoiceMode::RootDriver:
+            {
+                std::array<size_t, NUM_VOICES> order {}; // from the lowest note up; insertion sort, they are few
+                for (size_t k = 0; k < M; ++k)
+                {
+                    size_t at = k;
+                    const float pitch = voices[(size_t) active[k]].getTargetMidiNote();
+                    for (; at > 0 && voices[(size_t) active[order[at - 1]]].getTargetMidiNote() > pitch; --at)
+                        order[at] = order[at - 1];
+                    order[at] = k;
+                }
+                float upper = 0.0f, upperPresence = 0.0f;
+                for (size_t k = 0; k < M; ++k)
+                {
+                    upper += presence[k] * signal[k] * signal[k];
+                    upperPresence += presence[k];
+                }
+                float root = 0.0f, rootless = 1.0f; // rootless: how much room the lower notes leave to be the root
+                for (size_t i = 0; i < M; ++i)
+                {
+                    const size_t k = order[i];
+                    upper -= presence[k] * signal[k] * signal[k];
+                    upperPresence -= presence[k];
+                    const float back = std::max(0.0f, upper) / std::max(1.0f, upperPresence);
+                    voices[(size_t) active[k]].setInterVoiceInput(root * 2.2f + rootless * back * 0.35f);
+                    root += rootless * presence[k] * signal[k];
+                    rootless *= 1.0f - presence[k];
+                }
+                break;
+            }
+
+            case VoiceMode::ChaosDiffuse:
+                for (size_t k = 0; k < M; ++k)
+                {
+                    float there = 0.0f;
+                    const float previous = neighbour(k, M - 1, there), next = neighbour(k, 1, there), own = signal[k];
+                    const float chaos = there * (std::tanh((next - previous) * 2.5f) + 0.35f * std::sin(next * 6.28f) - 0.2f * own * own * own);
+                    voices[(size_t) active[k]].setInterVoiceInput(chaos * 1.4f, std::abs(chaos) * 0.6f);
+                }
+                break;
+
+            default: break;
+        }
+    }
+
+    /** The voice that the window and the effects follow: the newest one whose key is down, or else the newest that sounds */
+    int findLeader(const ActiveVoices& active) const noexcept
+    {
+        int best = -1;
+        for (int i : active)
+            if (best < 0 || std::make_pair(voices[(size_t) i].isKeyDown(), voiceAge[(size_t) i]) > std::make_pair(voices[(size_t) best].isKeyDown(), voiceAge[(size_t) best]))
+                best = i;
+        return best;
+    }
+
+    /** Follows a value of the leading voice. When another voice takes the lead, or none is left, it glides there */
+    struct Followed
+    {
+        float next(float target, bool jumped, float keep) noexcept
+        {
+            difference = jumped ? value - target : difference;
+            difference *= keep;
+            if (std::abs(difference) < 1.0e-4f) difference = 0.0f;
+            return value = target + difference;
+        }
+        float value = 0.0f, difference = 0.0f;
+    };
+    std::array<Followed, 6> followed;
+    Followed followedCutoff; // in octaves above the CUTOFF knob
+    int leader = -1;
+
     std::array<std::atomic<float>, (size_t) ModDestination::Count> shownOffsets {};
     std::array<std::atomic<float>, (size_t) ModSource::Count> shownSources {};
     std::array<std::atomic<float>, 2> peaks {};
@@ -793,7 +835,14 @@ private:
                 return i;
         }
 
-        // 2. Otherwise steal oldest active voice
+        // 2. Otherwise steal the oldest one that is only ringing out, or else the oldest
+        int releasedIdx = -1;
+        for (int i = 0; i < NUM_VOICES; ++i)
+            if (!voices[i].isKeyDown() && (releasedIdx < 0 || voiceAge[i] < voiceAge[releasedIdx]))
+                releasedIdx = i;
+        if (releasedIdx >= 0)
+            return releasedIdx;
+
         int oldestIdx = 0;
         uint64_t oldestAge = UINT64_MAX;
         for (int i = 0; i < NUM_VOICES; ++i)

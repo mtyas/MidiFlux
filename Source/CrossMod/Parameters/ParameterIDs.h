@@ -201,8 +201,25 @@ enum class OscWaveform
 enum class SubOscOctave
 {
     OctaveMinus1 = 0,
-    OctaveMinus2 = 1
+    OctaveMinus2 = 1,
+    Unison = 2,
+    OctavePlus1 = 3,
+    OctavePlus2 = 4
 };
+
+/** How far the sub oscillator plays from oscillator 1, in semitones */
+constexpr float getSemitones(SubOscOctave octave) noexcept
+{
+    switch (octave)
+    {
+        case SubOscOctave::OctaveMinus1: return -12.0f;
+        case SubOscOctave::OctaveMinus2: return -24.0f;
+        case SubOscOctave::Unison:       return 0.0f;
+        case SubOscOctave::OctavePlus1:  return 12.0f;
+        case SubOscOctave::OctavePlus2:  return 24.0f;
+    }
+    return 0.0f;
+}
 
 enum class FilterType
 {
@@ -218,7 +235,11 @@ enum class FilterModel
     Ladder,
     Notch,
     Comb,
-    Vowel
+    Vowel,
+    Transistor, // four transistor stages: warm, loses bass as it resonates, sings
+    Diode,      // four coupled diode stages: softer slope, squelchy
+    Cascade,    // four clean stages: keeps its bass, a pure and even whistle
+    Screamer    // two stages with diodes in the feedback: rough and loud
 };
 
 enum class LFOShape

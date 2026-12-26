@@ -54,7 +54,7 @@ inline std::function<float(const juce::String&)> readBack(std::function<juce::St
     };
 }
 
-enum class Unit { Pan, Time, Semitones, Percent, SignedPercent, Level, Plain, Hertz, Times, Metres, Seconds, Milliseconds, Decibels, Cents, CentsPlain };
+enum class Unit { Pan, Time, Semitones, Percent, SignedPercent, Tracking, Level, Plain, Hertz, Times, Metres, Seconds, Milliseconds, Decibels, Cents, CentsPlain };
 
 inline juce::String write(Unit unit, float v) {
     // Text rounded to `places`, never "-0.0"
@@ -72,6 +72,7 @@ inline juce::String write(Unit unit, float v) {
         case Unit::Semitones:     return sign(v, 0) + " st";
         case Unit::Percent:       return number(v * 100.0f, 0) + "%";
         case Unit::SignedPercent: return sign(v * 100.0f, 0) + "%";
+        case Unit::Tracking:      return number(v * 200.0f, 0) + "%"; // the middle follows the keys exactly
         case Unit::Level:         return number(v, 1);
         case Unit::Plain:         return number(v, 2);
         case Unit::Hertz:         return v >= 999.5f ? number(v / 1000.0f, v >= 9995.0f ? 1 : 2) + " kHz" : number(v, v >= 99.95f ? 0 : (v >= 19.995f ? 1 : 2)) + " Hz";

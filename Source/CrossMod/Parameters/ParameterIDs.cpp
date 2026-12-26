@@ -2,6 +2,40 @@
 #include "ValueText.h"
 #include <map>
 
+namespace
+{
+/** A list of choices that has grown since it was first released. The DAW records automation as a place between 0 and 1,
+    so the first choices keep the places they always had and the new ones go in between. `order`: which choice is at each place */
+class GrownChoice : public juce::AudioParameterChoice
+{
+public:
+    GrownChoice(const juce::ParameterID& id, const juce::String& name, const juce::StringArray& names, std::vector<int> order)
+        : juce::AudioParameterChoice(id, name, names, 0), range(makeRange(std::move(order)))
+    {
+        jassert(range.convertTo0to1(0.0f) == 0.0f); // the default was worked out by the base class
+    }
+
+    const juce::NormalisableRange<float>& getNormalisableRange() const override { return range; }
+
+private:
+    static juce::NormalisableRange<float> makeRange(std::vector<int> order)
+    {
+        const float last = (float) order.size() - 1.0f;
+        std::vector<float> places(order.size());
+        for (size_t i = 0; i < order.size(); ++i)
+            places[(size_t) order[i]] = (float) i / last;
+        juce::NormalisableRange<float> r(0.0f, last,
+            [order](float, float end, float v) { return (float) order[(size_t) juce::roundToInt(juce::jlimit(0.0f, 1.0f, v) * end)]; },
+            [places](float, float end, float v) { return places[(size_t) juce::roundToInt(juce::jlimit(0.0f, end, v))]; },
+            [](float start, float end, float v) { return (float) juce::roundToInt(juce::jlimit(start, end, v)); });
+        r.interval = 1.0f;
+        return r;
+    }
+
+    const juce::NormalisableRange<float> range;
+};
+}
+
 juce::StringArray ParameterFactory::getVoiceModeChoices()
 {
     return {
@@ -32,7 +66,7 @@ juce::StringArray ParameterFactory::getOscWaveformChoices()
 
 juce::StringArray ParameterFactory::getSubOscOctaveChoices()
 {
-    return { "-1 Octave", "-2 Octaves" };
+    return { "-1 Octave", "-2 Octaves", "Same Octave", "+1 Octave", "+2 Octaves" };
 }
 
 juce::StringArray ParameterFactory::getFilterTypeChoices()
@@ -42,7 +76,7 @@ juce::StringArray ParameterFactory::getFilterTypeChoices()
 
 juce::StringArray ParameterFactory::getFilterModelChoices()
 {
-    return { "Classic", "Ladder", "Notch", "Comb", "Vowel" };
+    return { "Classic", "Ladder", "Notch", "Comb", "Vowel", "Transistor", "Diode", "Cascade", "Screamer" };
 }
 
 juce::StringArray ParameterFactory::getArpModeChoices()
@@ -263,8 +297,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         CrossModIDs::subOscWaveform, "Sub Osc Waveform", getOscWaveformChoices(), 0)); // Default Sine
 
-    params.push_back(std::make_unique<juce::AudioParameterChoice>(
-        CrossModIDs::subOscOctave, "Sub Osc Octave", getSubOscOctaveChoices(), 0)); // Default -1 Octave
+    params.push_back(std::make_unique<GrownChoice>(
+        CrossModIDs::subOscOctave, "Sub Osc Octave", getSubOscOctaveChoices(), std::vector<int> { 0, 2, 3, 4, 1 })); // Default -1 Octave
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         CrossModIDs::subOscLevel, "Sub Osc Level",
@@ -315,7 +349,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         CrossModIDs::filterKeyTrack, "Key Tracking",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f, ValueText::attributes(ValueText::Unit::Percent, juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f))));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.005f), 0.5f, ValueText::attributes(ValueText::Unit::Tracking, juce::NormalisableRange<float>(0.0f, 1.0f, 0.005f))));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         CrossModIDs::filterEnvAmt, "Filter Env Amount",
@@ -477,7 +511,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterFactory::createPara
     params.push_back(std::make_unique<juce::AudioParameterBool>(CrossModIDs::mpeOn, "MPE", false));
     params.push_back(std::make_unique<juce::AudioParameterInt>(CrossModIDs::mpeBendRange, "MPE Bend Range", 1, 96, 48));
 
-    params.push_back(std::make_unique<juce::AudioParameterChoice>(CrossModIDs::filterModel, "Filter Model", getFilterModelChoices(), 0));
+    params.push_back(std::make_unique<GrownChoice>(CrossModIDs::filterModel, "Filter Model", getFilterModelChoices(), std::vector<int> { 0, 5, 1, 6, 2, 7, 3, 8, 4 }));
     params.push_back(std::make_unique<juce::AudioParameterInt>(CrossModIDs::unisonVoices, "Unison Voices", 1, 4, 1));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(CrossModIDs::unisonDetune, "Unison Detune",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f, 0.5f), 12.0f, ValueText::attributes(ValueText::Unit::CentsPlain, juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f, 0.5f))));

@@ -4,6 +4,7 @@
 #include <cassert>
 #include "../Source/CrossMod/UI/EnvelopeGraph.h"
 #include "ABCompareTest.h"
+#include "UndoTest.h"
 #include "PresetBoxTest.h"
 #include "CrossModWindowTest.h"
 #include <cmath>
@@ -374,30 +375,62 @@ void testPresetManager()
     PresetManager pm(apvts);
     pm.initialize();
 
-    TEST_ASSERT(pm.getNumPresets() >= 8, "PresetManager initialized with factory presets");
-    TEST_ASSERT(pm.getPresetsDirectory().exists(), "Presets directory exists on disk");
+    const auto& factory = FactoryPresets::getPresets();
+    TEST_ASSERT(pm.getNumPresets() == (int) factory.size() && !pm.isOwn(0), "The built-in presets are there, without a file");
+    TEST_ASSERT(pm.getPresetsDirectory().isDirectory(), "Presets directory exists on disk");
+    TEST_ASSERT(pm.getCurrentPresetName() == "Init" && pm.getCurrentPresetIndex() == 0, "It starts with the first one");
 
-    // Test saving a new user preset
-    juce::String userPresetName = "ZZZ_TestUserPreset";
-    bool saved = pm.saveCurrentPreset(userPresetName);
-    TEST_ASSERT(saved, "Successfully saved custom user preset to disk");
-
-    pm.rescanPresets();
-    bool foundInList = false;
-    for (int i = 0; i < pm.getNumPresets(); ++i)
+    // Every preset only has parameters that exist, with values they can have
+    juce::StringArray keys;
+    for (const auto& preset : factory)
     {
-        if (pm.getPresetName(i) == userPresetName)
+        TEST_ASSERT(preset.category.isNotEmpty() && preset.note.isNotEmpty() && !keys.contains(preset.category + preset.name), "Preset " << preset.name.toStdString() << " has a category, a note and its own name");
+        keys.add(preset.category + preset.name);
+        for (const auto& [id, value] : preset.values)
         {
-            foundInList = true;
-            break;
+            const auto* parameter = apvts.getParameter(id);
+            const bool fits = parameter != nullptr && std::abs(parameter->convertFrom0to1(parameter->convertTo0to1(value)) - value) <= 0.02f + 0.01f * std::abs(value);
+            if (!fits)
+                TEST_ASSERT(fits, preset.name.toStdString() << ": " << id.toStdString() << " can be " << value);
         }
     }
-    TEST_ASSERT(foundInList, "Newly saved preset appears in preset list / roledown");
 
-    // Clean up test preset file
-    auto testFile = pm.getPresetsDirectory().getChildFile(userPresetName + ".crossmod");
-    if (testFile.existsAsFile())
-        testFile.deleteFile();
+    // Saving, categories and renaming
+    const int before = pm.getNumPresets();
+    apvts.getParameter(CrossModIDs::filterResonance.getParamID())->setValueNotifyingHost(0.77f);
+    TEST_ASSERT(pm.saveCurrentPreset("Test: one") && pm.saveCurrentPreset("Test two", "My folder"), "Presets are saved");
+    TEST_ASSERT(pm.getNumPresets() == before + 2 && pm.getPreset(before).category == "User" && pm.getPreset(before + 1).category == "My folder" && pm.isOwn(before), "and listed after the others, by folder");
+    TEST_ASSERT(pm.getCurrentPresetIndex() == before + 1 && pm.getOwnCategories().contains("My folder"), "The saved one is the current one");
+    pm.loadPreset(3);
+    TEST_ASSERT(pm.getCurrentPresetIndex() == 3 && pm.getCurrentPresetName() == factory[3].name, "Loading a built-in preset");
+    pm.loadPreset(before + 1);
+    TEST_ASSERT(std::abs(apvts.getRawParameterValue(CrossModIDs::filterResonance.getParamID())->load() - 0.77f) < 0.002f, "and the saved one again");
+    TEST_ASSERT(pm.renamePreset(before + 1, "Test three") && pm.getCurrentPresetName() == "Test three" && pm.getPreset(before + 1).name == "Test three", "Presets can be renamed");
+    TEST_ASSERT(!pm.renamePreset(3, "No") && !pm.deletePreset(3), "but not the built-in ones");
+
+    // The files that older versions wrote are not listed twice, unless they were changed
+    const auto writeOld = [&](const char* name, float resonance)
+    {
+        for (int i = 0; i < pm.getNumPresets(); ++i)
+            if (pm.getPreset(i).category == "Version 1" && pm.getPresetName(i) == "BigBass")
+                pm.loadPreset(i);
+        auto state = apvts.copyState();
+        if (resonance > 0.0f)
+            state.getChildWithProperty("id", "filterResonance").setProperty("value", resonance, nullptr);
+        state.createXml()->writeTo(pm.getPresetsDirectory().getChildFile(name));
+        pm.rescanPresets();
+    };
+    writeOld("09 - BigBass.crossmod", 0.0f);
+    TEST_ASSERT(pm.getNumPresets() == before + 2, "An old copy is left out");
+    pm.setCurrentPresetName("09 - BigBass");
+    TEST_ASSERT(pm.getCurrentPresetIndex() >= 0 && pm.getPresetName(pm.getCurrentPresetIndex()) == "BigBass", "An old project finds its preset");
+    pm.getPresetsDirectory().getChildFile("09 - BigBass.crossmod").deleteFile();
+    writeOld("10 - BigBass.crossmod", 0.9f);
+    TEST_ASSERT(pm.getNumPresets() == before + 3, "A changed one is the user's own");
+
+    for (const char* name : { "10 - BigBass.crossmod", "Test one.crossmod", "My folder/Test three.crossmod" })
+        TEST_ASSERT(pm.getPresetsDirectory().getChildFile(name).deleteFile(), "Test file removed");
+    pm.getPresetsDirectory().getChildFile("My folder").deleteFile();
 }
 
 void testBpmSync()
@@ -1631,9 +1664,63 @@ void testFilterModels()
     TEST_ASSERT(vowel(100.0f, 325.0) > vowel(100.0f, 1600.0) + 10.0, "U is dark");
     TEST_ASSERT(vowel(8000.0f, 2100.0) > vowel(100.0f, 2100.0) + 8.0, "I has its bright second formant");
 
+    // The four that sing: silent below the edge, one steady tone above it, in tune everywhere, and as the picture shows
+    const auto whistle = [](FilterModel model, FilterType type, float cutoff, float resonance, double& hz)
+    {
+        VintageFilter filter;
+        filter.setSampleRate(48000.0);
+        filter.setModel(model);
+        float peak = 0.0f, last = 0.0f;
+        double first = 0.0, latest = 0.0;
+        int crossings = 0;
+        for (int i = 0; i < 96000; ++i)
+        {
+            filter.setParameters(cutoff, resonance, type, 0.0f);
+            const float y = filter.processSample(0.0f);
+            if (i > 48000)
+            {
+                peak = std::max(peak, std::abs(y));
+                if (last < 0.0f && y >= 0.0f)
+                {
+                    latest = i - 1 + last / (last - y);
+                    if (crossings++ == 0) first = latest;
+                }
+            }
+            last = y;
+        }
+        hz = crossings > 2 ? (crossings - 1) * 48000.0 / (latest - first) : 0.0;
+        return peak;
+    };
+    for (const auto model : { FilterModel::Transistor, FilterModel::Diode, FilterModel::Cascade, FilterModel::Screamer })
+    {
+        const auto name = ParameterFactory::getFilterModelChoices()[(int) model].toStdString();
+        double hz = 0.0, worst = 0.0;
+        float quietest = 100.0f, loudest = 0.0f;
+        TEST_ASSERT(whistle(model, FilterType::Lowpass24, 440.0f, 0.8f, hz) < 0.001f, name << " is silent at 80%");
+        for (int type = 0; type < 4; ++type)
+            for (const float cutoff : { 110.0f, 440.0f, 1760.0f, 7040.0f })
+            {
+                const float peak = whistle(model, static_cast<FilterType>(type), cutoff, 1.0f, hz);
+                worst = std::max(worst, std::abs(1200.0 * std::log2(hz / cutoff)));
+                quietest = std::min(quietest, peak);
+                loudest = std::max(loudest, peak);
+            }
+        TEST_ASSERT(quietest > 0.25f && loudest < 2.2f, name << " whistles in every type (" << quietest << " to " << loudest << ")");
+        TEST_ASSERT(worst < 8.0, name << " whistles in tune (within " << worst << " cents)");
+        double off = 0.0;
+        for (int type = 0; type < 4; ++type)
+            for (const double at : { 100.0, 700.0, 1000.0, 3000.0 })
+            {
+                const double shown = 20.0 * std::log10(VintageFilter::getResponse(model, static_cast<FilterType>(type), 1000.0f, 0.5f, 48000.0, (float) at));
+                if (shown > -30.0) // further down there is more distortion than sound
+                    off = std::max(off, std::abs(gain(model, static_cast<FilterType>(type), 1000.0f, 0.5f, at) - shown));
+            }
+        TEST_ASSERT(off < 1.5, name << ": the picture shows what it does (within " << off << " dB)");
+    }
+
     // Every model stays tame while everything moves at audio rate
     ModRandom random;
-    for (int model = 0; model < 5; ++model)
+    for (int model = 0; model < VintageFilter::numModels; ++model)
         for (const double rate : { 44100.0, 192000.0 })
         {
             VintageFilter filter;
@@ -1651,6 +1738,87 @@ void testFilterModels()
             }
             TEST_ASSERT(finite && loudest < 12.0f, "Model " << model << " is stable at " << rate << " Hz (peak " << loudest << ")");
         }
+}
+
+/** A released note must let go of the others little by little, not all at once when it falls silent */
+void testReleasedNotesLetGo()
+{
+    std::cout << "\n--- Testing Released Notes in the X-Mod Modes ---" << std::endl;
+    using M = juce::MidiMessage;
+    const auto rms = [](const std::vector<float>& x, size_t from, size_t to) { double e = 0.0; for (size_t i = from; i < to; ++i) e += x[i] * x[i]; return std::sqrt(e / (double) (to - from)); };
+    const auto rate = [](const std::vector<float>& x, size_t from, size_t to) { int n = 0; for (size_t i = from + 1; i < to; ++i) n += x[i - 1] < 0.0f && x[i] >= 0.0f; return (double) n; };
+    for (const auto mode : { VoiceMode::CyclicRing, VoiceMode::SympatheticAll, VoiceMode::RootDriver, VoiceMode::ChaosDiffuse })
+    {
+        CrossModProcessor p;
+        makePlainSine(p);
+        setAndGet(p, CrossModIDs::voiceMode, (float) mode);
+        setAndGet(p, CrossModIDs::crossModMode, (float) CrossModMode::FM);
+        setAndGet(p, CrossModIDs::voiceCrossMod, 0.5f);
+        setAndGet(p, CrossModIDs::ampRelease, 0.5f);
+        renderNotes(p, { M::noteOn(1, 57, 1.0f), M::noteOn(1, 64, 1.0f) }, 100);
+        // The lower note goes; the upper one stays
+        std::vector<float> sound;
+        size_t silentAt = 0;
+        for (int block = 0; block < 700; ++block)
+        {
+            const auto part = block == 0 ? renderNotes(p, { M::noteOff(1, 57) }, 1) : renderNotes(p, {}, 1);
+            sound.insert(sound.end(), part.begin(), part.end());
+            const auto mask = p.getEngine().getActiveVoiceMask();
+            if (silentAt == 0 && (mask & (mask - 1)) == 0)
+                silentAt = sound.size();
+        }
+        const size_t half = 4800;
+        TEST_ASSERT(silentAt > 3 * half && silentAt + 3 * half < sound.size(), "The released note rings out");
+        const double levelBefore = rms(sound, silentAt - 2 * half, silentAt - half), levelAfter = rms(sound, silentAt + half, silentAt + 2 * half);
+        const double pitchBefore = rate(sound, silentAt - 2 * half, silentAt - half), pitchAfter = rate(sound, silentAt + half, silentAt + 2 * half);
+        TEST_ASSERT(std::abs(levelBefore / levelAfter - 1.0) < 0.03 && std::abs(pitchBefore - pitchAfter) < 2.0,
+                    "Mode " << (int) mode << ": nothing changes when it falls silent (level " << levelBefore << " to " << levelAfter << ", pitch " << pitchBefore << " to " << pitchAfter << ")");
+        renderNotes(p, { M::noteOff(1, 64) }, 700);
+    }
+}
+
+void testNewChoicesKeepTheirPlaces()
+{
+    std::cout << "\n--- Testing Filter Models, Sub Octaves and Tracking in Old Projects ---" << std::endl;
+    CrossModProcessor p;
+    const auto choiceAt = [&](const juce::ParameterID& id, float place)
+    {
+        auto* parameter = p.getAPVTS().getParameter(id.getParamID());
+        parameter->setValueNotifyingHost(place);
+        TEST_ASSERT(std::abs(parameter->getValue() - place) < 0.13f, "The place read back is the one set");
+        return parameter->getCurrentValueAsText();
+    };
+    TEST_ASSERT(choiceAt(CrossModIDs::filterModel, 0.0f) == "Classic" && choiceAt(CrossModIDs::filterModel, 0.25f) == "Ladder" && choiceAt(CrossModIDs::filterModel, 0.5f) == "Notch"
+                    && choiceAt(CrossModIDs::filterModel, 0.75f) == "Comb" && choiceAt(CrossModIDs::filterModel, 1.0f) == "Vowel", "Automation of the five old filters still picks them");
+    TEST_ASSERT(choiceAt(CrossModIDs::subOscOctave, 0.0f) == "-1 Octave" && choiceAt(CrossModIDs::subOscOctave, 1.0f) == "-2 Octaves", "and that of the two old octaves");
+    for (const auto& id : { CrossModIDs::filterModel, CrossModIDs::subOscOctave })
+    {
+        auto* parameter = dynamic_cast<juce::AudioParameterChoice*>(p.getAPVTS().getParameter(id.getParamID()));
+        for (int i = 0; i < parameter->choices.size(); ++i)
+        {
+            setAndGet(p, id, (float) i);
+            TEST_ASSERT(parameter->getIndex() == i && parameter->getCurrentValueAsText() == parameter->choices[i], "Choice " << i << " can be reached");
+        }
+    }
+    auto* track = p.getAPVTS().getParameter(CrossModIDs::filterKeyTrack.getParamID());
+    TEST_ASSERT(track->getText(track->convertTo0to1(0.5f), 32) == "100%" && track->getText(1.0f, 32) == "200%" && std::abs(track->getValueForText("100%") - 0.5f) < 0.003f, "Tracking of 100% is in tune, and 200% the most");
+
+    using M = juce::MidiMessage;
+    makePlainSine(p);
+    setAndGet(p, CrossModIDs::osc1Level, 0.0f);
+    setAndGet(p, CrossModIDs::osc2Level, 0.0f);
+    setAndGet(p, CrossModIDs::subOscLevel, 0.8f);
+    const double wanted[] = { 220.0, 110.0, 440.0, 880.0, 1760.0 };
+    for (int octave = 0; octave < 5; ++octave)
+    {
+        setAndGet(p, CrossModIDs::subOscOctave, (float) octave);
+        const auto sound = renderNotes(p, { M::noteOn(1, 69, 1.0f) }, 100, 20);
+        double others = 0.0;
+        for (const double hz : wanted)
+            if (hz != wanted[octave]) others = std::max(others, (double) amountAt(sound, hz));
+        TEST_ASSERT(amountAt(sound, wanted[octave]) > 20.0 * others, "The sub oscillator plays " << ParameterFactory::getSubOscOctaveChoices()[octave].toStdString());
+        renderNotes(p, { M::noteOff(1, 69) }, 400);
+    }
 }
 
 void testUnisonAndSteps()
@@ -1945,12 +2113,15 @@ int main()
     testDrawnWaves();
     testDrawnWavesInPlugin();
     testFilterModels();
+    testReleasedNotesLetGo();
+    testNewChoicesKeepTheirPlaces();
     testUnisonAndSteps();
     testArpeggiator();
     testAudioIn();
     testEnvelopeGraph();
     std::cout << "\n--- Compare A and B ---\n";
     TEST_ASSERT(testABCompare<CrossModProcessor>() == 0, "Two versions of the sound");
+    TEST_ASSERT(testUndoStraightAfterChange<CrossModProcessor>() == 0, "Undo takes back the change just made");
     testPresetBox([](bool ok, const char* what) { TEST_ASSERT(ok, what); });
     std::cout << "\n--- The window ---\n";
     testCrossModWindow([](bool ok, const char* what) { TEST_ASSERT(ok, what); });

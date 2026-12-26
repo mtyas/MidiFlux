@@ -30,7 +30,9 @@ public:
     juce::String getCurrentPresetName() const; // the last one loaded or saved; empty if there was none
     bool saveCurrentPresetAs(const juce::String& presetName, const juce::String& category = "User");
     bool overwritePreset(int index);
-    bool deletePreset(int index);
+    bool deletePreset(int index); // to the bin
+    bool renamePreset(int index, const juce::String& newName);
+    bool presetExists(const juce::String& presetName) const { return getPresetsDirectory().getChildFile(presetName.trim() + ".xml").existsAsFile(); }
 
     bool savePresetToFile(const juce::File& file);
     bool loadPresetFromFile(const juce::File& file);

@@ -46,6 +46,8 @@ public:
     TransientSplitEngine& getEngine() noexcept { return engine; }
     PresetManager& getPresetManager() noexcept { return presetManager; }
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    /** Takes back the last change. Changes made with the controls are only recorded a moment later, so record them first */
+    bool undoLastChange() { apvts.copyState(); return undoManager.undo(); }
     ABCompare& getABCompare() noexcept { return abCompare; }
 
     std::atomic<int> editorWidth { 0 }; // of the window when it was last open; 0 is the standard size

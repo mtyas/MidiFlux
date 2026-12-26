@@ -6,8 +6,7 @@ CrossModProcessor::CrossModProcessor()
                      .withInput("Audio In", juce::AudioChannelSet::stereo(), false)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, &undoManager, "Parameters", ParameterFactory::createParameterLayout()),
-      presetManager(apvts),
-      factoryPresets(FactoryPresets::getPresets())
+      presetManager(apvts)
 {
     for (int i = 0; i < CrossModIDs::NUM_MOD_SLOTS; ++i)
     {
@@ -448,7 +447,7 @@ void CrossModProcessor::loadPreset(int presetIndex)
 
 int CrossModProcessor::getNumFactoryPresets() const
 {
-    return presetManager.getNumPresets();
+    return (int) FactoryPresets::getPresets().size();
 }
 
 juce::String CrossModProcessor::getFactoryPresetName(int index) const

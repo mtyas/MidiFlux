@@ -15,6 +15,8 @@ public:
     void prepare(double sampleRate, int maxBlockSize) override
     {
         currentSampleRate = std::max(1000.0, sampleRate);
+        blockL.prepare(currentSampleRate);
+        blockR.prepare(currentSampleRate);
         reset();
     }
 
@@ -22,6 +24,8 @@ public:
     {
         toneL = 0.0f;
         toneR = 0.0f;
+        blockL.reset();
+        blockR.reset();
     }
 
     void setParameters(float p1, float p2, float p3, float p4, float p5, float mix) override
@@ -43,6 +47,7 @@ public:
         warmth = 1.0f + std::clamp(p5, 0.0f, 1.0f) * 1.5f;
 
         wetMix = std::clamp(mix, 0.0f, 1.0f);
+        rest = shape(0.0f);
     }
 
     void process(float* bufferL, float* bufferR, int numSamples) override
@@ -54,19 +59,14 @@ public:
             const float dryL = bufferL[i];
             const float dryR = bufferR ? bufferR[i] : dryL;
 
-            auto fold = [this](float in, float& tState) -> float
+            auto fold = [this](float in, float& tState, DcBlocker& block) -> float
             {
-                // Centered sine wavefolding with variable asymmetry bias and soft warmth
-                float x = (in + symmetry * 0.35f) * drive;
-                float folded = std::sin(x * folds * 1.57079632679f);
-                folded = std::tanh(folded * warmth) / warmth;
-
-                tState += toneCoeff * (folded - tState);
+                tState += toneCoeff * (block.process(shape(in) - rest) - tState);
                 return tState;
             };
 
-            const float wetL = fold(dryL, toneL);
-            const float wetR = fold(dryR, toneR);
+            const float wetL = fold(dryL, toneL, blockL);
+            const float wetR = fold(dryR, toneR, blockR);
 
             bufferL[i] = dryL * (1.0f - wetMix) + wetL * wetMix;
             if (bufferR)
@@ -75,6 +75,14 @@ public:
     }
 
 private:
+    /** Centered sine wavefolding with variable asymmetry bias and soft warmth */
+    float shape(float in) const noexcept
+    {
+        const float x = (in + symmetry * 0.35f) * drive;
+        return std::tanh(std::sin(x * folds * 1.57079632679f) * warmth) / warmth;
+    }
+
+    float rest = 0.0f; // what the biased curve gives for silence
     float drive = 3.0f;
     float folds = 2.0f;
     float symmetry = 0.0f;
@@ -84,4 +92,6 @@ private:
 
     float toneL = 0.0f;
     float toneR = 0.0f;
+
+    DcBlocker blockL, blockR;
 };

@@ -55,7 +55,6 @@ private:
     void setUpLfo(Lfo&, int);
     void attachRate(int lfo);
     void updatePresetList();
-    void stepPreset(int by);
     void showPresetMenu();
     void showMidiMenu();
     void paintMeters(juce::Graphics&);
@@ -97,6 +96,7 @@ private:
     float levels[2] {};
     int holds[2] {};
     juce::String shownPreset;
+    int shownPresetIndex = -2;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrossModContent)
 };

@@ -26,7 +26,7 @@ public:
         std::fill(modBufferR.begin(), modBufferR.end(), 0.0f);
         writeIndex = 0;
         wowPhase = 0.0f;
-        flutterPhase = 0.0f;
+        flutterPhase = flutterPhase2 = 0.0f;
         lpStateL = 0.0f; lpStateR = 0.0f;
         hpBumpL = 0.0f; hpBumpR = 0.0f;
         dcPrevInL = 0.0f; dcPrevOutL = 0.0f;
@@ -104,9 +104,11 @@ public:
 
                 flutterPhase += flutterInc;
                 if (flutterPhase > 6.2831853f) flutterPhase -= 6.2831853f;
+                flutterPhase2 += flutterInc * 1.618f; // a turn of its own: a multiple of the first would jump
+                if (flutterPhase2 > 6.2831853f) flutterPhase2 -= 6.2831853f;
 
                 const float wow = std::sin(wowPhase) * 0.7f;
-                const float flutter = std::sin(flutterPhase) * 0.3f + std::sin(flutterPhase * 1.618f) * 0.15f;
+                const float flutter = std::sin(flutterPhase) * 0.3f + std::sin(flutterPhase2) * 0.15f;
                 const float modTotal = (wow + flutter) * flutterAmount;
 
                 const float baseDelay = static_cast<float>(currentSampleRate * 0.002) * flutterAmount;
@@ -199,5 +201,5 @@ private:
     int writeIndex = 0;
 
     float wowPhase = 0.0f;
-    float flutterPhase = 0.0f;
+    float flutterPhase = 0.0f, flutterPhase2 = 0.0f;
 };

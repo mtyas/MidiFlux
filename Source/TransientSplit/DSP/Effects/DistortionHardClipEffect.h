@@ -15,6 +15,8 @@ public:
     void prepare(double sampleRate, int maxBlockSize) override
     {
         currentSampleRate = std::max(1000.0, sampleRate);
+        blockL.prepare(currentSampleRate);
+        blockR.prepare(currentSampleRate);
         reset();
     }
 
@@ -22,6 +24,8 @@ public:
     {
         toneStateL = 0.0f;
         toneStateR = 0.0f;
+        blockL.reset();
+        blockR.reset();
     }
 
     void setParameters(float p1, float p2, float p3, float p4, float p5, float mix) override
@@ -43,6 +47,7 @@ public:
         outLevel = 0.2f + std::clamp(p5, 0.0f, 1.0f) * 1.3f;
 
         wetMix = std::clamp(mix, 0.0f, 1.0f);
+        rest = shape(0.0f);
     }
 
     void process(float* bufferL, float* bufferR, int numSamples) override
@@ -54,16 +59,14 @@ public:
             const float dryL = bufferL[i];
             const float dryR = bufferR ? bufferR[i] : dryL;
 
-            auto clip = [this](float x, float& tState) -> float
+            auto clip = [this](float x, float& tState, DcBlocker& block) -> float
             {
-                float driven = (x * bassBoost + bias * 0.2f) * drive;
-                float clipped = std::clamp(driven, -1.0f, 1.0f) * outLevel;
-                tState += toneCoeff * (clipped - tState);
+                tState += toneCoeff * (block.process(shape(x) - rest) - tState);
                 return tState;
             };
 
-            const float wetL = clip(dryL, toneStateL);
-            const float wetR = clip(dryR, toneStateR);
+            const float wetL = clip(dryL, toneStateL, blockL);
+            const float wetR = clip(dryR, toneStateR, blockR);
 
             bufferL[i] = dryL * (1.0f - wetMix) + wetL * wetMix;
             if (bufferR)
@@ -72,6 +75,12 @@ public:
     }
 
 private:
+    float shape(float x) const noexcept
+    {
+        return std::clamp((x * bassBoost + bias * 0.2f) * drive, -1.0f, 1.0f) * outLevel;
+    }
+
+    float rest = 0.0f; // what the biased curve gives for silence
     float drive = 5.0f;
     float toneCoeff = 0.8f;
     float bias = 0.0f;
@@ -81,4 +90,6 @@ private:
 
     float toneStateL = 0.0f;
     float toneStateR = 0.0f;
+
+    DcBlocker blockL, blockR;
 };
